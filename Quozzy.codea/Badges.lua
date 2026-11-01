@@ -118,17 +118,11 @@ local function _quickStartInsideAvoidRect(px, py)
 end
 
 -- One word per line; the badge advances to the next phrase on every hop.
-QUICK_START_PHRASES = QUICK_START_PHRASES or {
+QUICK_START_PHRASES = {
+  { "TAP TO", "START", "MATCH" },
+  { "TAP", "FOR", "NEXT", "MATCH" },
   { "MATCH", "READY", "TAP", "HERE" },
-  { "QUICK", "START", "MATCH" },
-  { "JUMP", "IN", "PLAY", "NOW" },
-  { "HUNT", "PRONTO", "YOU", "WORDS" },
-  { "SPELL", "THINGS", "AND", "WIN" },
-  { "START", "WORDING", "TAP", "HERE" },
-  { "START", "MATCH", "RIGHT", "AWAY" },
-  { "TAP", "TAP", "TAP", "TAP" },
-  { "PLAY", "NEXT", "MATCH" },
-  { "SHOW", "THEM", "WHO'S", "BOSS" },
+  { "START", "MATCH", "TAP", "HERE" },
 }
 quickStartPhraseIdx = quickStartPhraseIdx or 0
 
