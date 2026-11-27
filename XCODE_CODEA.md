@@ -286,3 +286,46 @@ For most things `objc.*` from Lua is enough, with no Addon code:
 - Info.plist `CFBundleIdentifier` must be `$(PRODUCT_BUNDLE_IDENTIFIER)`, not a hard-coded string that overrides the build setting (the stock export had one).
 - Command-line export (`xcodebuild -exportArchive`) needs a distribution certificate; if the machine has none, use Xcode Organizer → Distribute App, which creates it. Organizer can show `DistributionAppRecordProviderError` right after the app record is created; retry after a few seconds.
 - After a successful upload, processing takes 5–30+ minutes; an "Invalid Binary" email follows within minutes if it failed.
+
+## Screenshots of an exported app on a device, from the Mac (TerminalGang, 2026-11-13)
+
+`devicectl` has no screenshot command, and the usual tool (pymobiledevice3) needs a root
+`tunneld` on iOS 17+. Instead the app photographs itself on request; no sudo, works on any
+connected device, and the picture is full resolution. It shows the app only (no system banners).
+
+1. In the exported app's view controller, listen for a Darwin notification and draw the window:
+
+   ```swift
+   CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+       Unmanaged.passUnretained(self).toOpaque(), { _, observer, _, _, _ in
+           guard let observer else { return }
+           let vc = Unmanaged<CodeaProjectViewController>.fromOpaque(observer).takeUnretainedValue()
+           DispatchQueue.main.async { vc.saveSnapshot() }
+       }, "com.example.app.snapshot" as CFString, nil, .deliverImmediately)
+
+   func saveSnapshot() {
+       let v: UIView = view.window ?? view
+       let image = UIGraphicsImageRenderer(bounds: v.bounds).image { _ in
+           _ = v.drawHierarchy(in: v.bounds, afterScreenUpdates: false)
+       }
+       let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+           .appendingPathComponent("snapshot.png")
+       try? image.pngData()?.write(to: url)
+   }
+   ```
+
+   `drawHierarchy` captures the Codea runtime's view correctly (Legacy runtime, 2D and the 3D
+   `perspective`/`mesh` board alike); it didn't come out black.
+2. From the Mac:
+
+   ```sh
+   xcrun devicectl device notification post --device <id> --name com.example.app.snapshot -q
+   sleep 1
+   xcrun devicectl device copy from --device <id> --domain-type appDataContainer \
+     --domain-identifier <bundle id> --source Documents/snapshot.png --destination out.png -q
+   ```
+
+TerminalGang wraps this as `tools/snap.sh ipad|xr [out.png]`. An LLM agent can then read the
+PNG directly. For the whole screen including notification banners, use pymobiledevice3:
+`sudo pymobiledevice3 remote tunneld` once, then
+`pymobiledevice3 developer dvt screenshot --tunnel "" out.png`.
