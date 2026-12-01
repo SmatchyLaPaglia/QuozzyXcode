@@ -784,6 +784,32 @@ test("result send: marks score AND comment sent so nothing is re-sent; a second 
   check("nothing more owed", #tbm.exchangeSentCalls == 1 and pendingTurnSendsByMatchId["m1"] == nil)
 end)
 
+test("result send without the turn: goes to CloudKit only, no GameKit exchange; confirmed when saved", function()
+  useTurnBased = true
+  tbm.isMyTurn = false
+  local sent = {}
+  objc.QZCloud = { resultSend_player_payload_ = function(self, m, p, raw) sent[#sent + 1] = { m, p, raw } end }
+  ResultStore.enabled, ResultStore.putBusy, ResultStore.putDone = true, {}, {}
+  local realDelay = tween.delay
+  tween.delay = function() end   -- no re-check timer in the test; re-check by hand
+  currentQMatch = freshQMatch("mc", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
+  score, foundWords = 4, {"CAT"}
+  endGameRound()
+  decideComment("gg")
+  check("saved to CloudKit", #sent == 1 and sent[1][1] == "mc" and sent[1][2] == "local-player-id")
+  check("no GameKit exchange", #tbm.exchangeSentCalls == 0)
+  check("still pending until CloudKit confirms", pendingTurnSendsByMatchId["mc"] ~= nil)
+  ResultStore.handleEvent({ t = "saved", match = "mc", player = "local-player-id" })
+  attemptPendingLegSend("mc")
+  local me = currentQMatch.players["local-player-id"]
+  check("confirmed: marked sent, nothing pending", me.scoreSent == true and me.commentSent == true
+    and pendingTurnSendsByMatchId["mc"] == nil)
+  check("still no GameKit exchange", #tbm.exchangeSentCalls == 0)
+  tween.delay = realDelay
+  objc.QZCloud = nil
+  ResultStore.putBusy, ResultStore.putDone = {}, {}
+end)
+
 -- ---- enterQMatch: needsInitialHandshake flag threading (hazard #1) -------
 
 test("enterQMatch: stores needsInitialHandshake=true for the creator's first-ever turn-event", function()

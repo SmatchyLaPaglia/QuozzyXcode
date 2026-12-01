@@ -989,6 +989,26 @@ function attemptPendingLegSend(matchId)
       return
     end
 
+    -- Not holding the turn: the result goes to CloudKit only (ResultStore.lua). A GameKit exchange
+    -- would banner the opponent and its delivery is unreliable; the opponent reads my record whenever
+    -- it refreshes. The old exchange stays as the fallback where CloudKit isn't available (Codea
+    -- editor, tests).
+    if pending.via == "exchange" and ResultStore and ResultStore.canPublish() then
+      local myId = localPID()
+      local mine = pending.turnData and pending.turnData.players and pending.turnData.players[myId]
+      if mine and ResultStore.isPublished(matchId, myId, mine) then
+        onLegSendSucceeded(matchId)
+      else
+        if mine then ResultStore.put(matchId, myId, mine) end
+        -- check again shortly (the Swift side confirms asynchronously); gives up quietly after a
+        -- while -- the foreground sweep (retryPendingHandshakeSends) tries again later
+        if pending.attempts < 40 then
+          tween.delay(1.5, function() attemptPendingLegSend(matchId) end)
+        end
+      end
+      return
+    end
+
     if pending.via == "exchange" then
       tbm:sendExchangeWithDataTable(pending.turnData, onSendFailed, function()
         onLegSendSucceeded(matchId)

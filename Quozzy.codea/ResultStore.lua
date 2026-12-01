@@ -76,6 +76,15 @@ local function native()
   return nil
 end
 
+-- Can results be sent through CloudKit right now (the Swift class is there and the store is on)?
+function RS.canPublish() return native() ~= nil end
+
+-- Has this exact slot been confirmed saved to CloudKit this launch?
+function RS.isPublished(matchId, playerId, slot)
+  local raw = RS.encodeSlot(slot)
+  return raw ~= nil and RS.putDone[RS.recordName(matchId, playerId)] == raw
+end
+
 -- Save my slot. A result is published ONCE, when it is final (round over, comment decided).
 -- Idempotent: skipped when this exact payload is already saved or in flight, so callers can invoke
 -- it speculatively; a failed save is retried by the next call (the Swift side reports "error").
