@@ -19,10 +19,10 @@
 		E41E3FBB2F91267600002FA5 /* SnoreAndDieRender.lua in Resources */ = {isa = PBXBuildFile; fileRef = E41E3FBA2F91266000002FA5 /* SnoreAndDieRender.lua */; };
 		E41E3FBD2F91291700002FA5 /* ScoreSheetsCore.lua in Resources */ = {isa = PBXBuildFile; fileRef = E41E3FBC2F91291700002FA5 /* ScoreSheetsCore.lua */; };
 		E42C212A2FB8BF5900B89844 /* STRUCTURE.md in Resources */ = {isa = PBXBuildFile; fileRef = E42C21292FB8BF5900B89844 /* STRUCTURE.md */; };
-		E4C1A5E22FC5000100D0A001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = E4C1A5E02FC5000100D0A001 /* Localizable.strings */; };
 		E496AD252F553969000C3E05 /* Loading_QuozzySeasons.png in Resources */ = {isa = PBXBuildFile; fileRef = E496AD242F553969000C3E05 /* Loading_QuozzySeasons.png */; };
 		E496AD272F5FA61A000C3E05 /* CLAUDE.md in Resources */ = {isa = PBXBuildFile; fileRef = E496AD262F5FA610000C3E05 /* CLAUDE.md */; };
 		E4A6A5ED2FAA513D00A9F0FD /* KeyboardAvoider.lua in Sources */ = {isa = PBXBuildFile; fileRef = E4A6A5EC2FAA513D00A9F0FD /* KeyboardAvoider.lua */; };
+		E4C1A5E22FC5000100D0A001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = E4C1A5E02FC5000100D0A001 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -47,7 +47,6 @@
 		DB83FB31223DBDA2005750D2 /* QuozzyViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuozzyViewController.swift; sourceTree = "<group>"; };
 		DB83FB36223DBDA3005750D2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DB83FB39223DBDA3005750D2 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
-		E4C1A5E12FC5000100D0A001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DB83FB3B223DBDA3005750D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		DB83FB51223DBF71005750D2 /* Quozzy-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Quozzy-Bridging-Header.h"; sourceTree = "<group>"; };
 		DB83FB52223DBF71005750D2 /* ProjectAddon.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ProjectAddon.h; sourceTree = "<group>"; };
@@ -77,6 +76,8 @@
 		E496AD242F553969000C3E05 /* Loading_QuozzySeasons.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Loading_QuozzySeasons.png; sourceTree = "<group>"; };
 		E496AD262F5FA610000C3E05 /* CLAUDE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CLAUDE.md; sourceTree = "<group>"; };
 		E4A6A5EC2FAA513D00A9F0FD /* KeyboardAvoider.lua */ = {isa = PBXFileReference; lastKnownFileType = text; path = KeyboardAvoider.lua; sourceTree = "<group>"; };
+		E4C1A5E12FC5000100D0A001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		E4EE7BDE30BF1E4C009D4C92 /* QuozzyRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuozzyRelease.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -117,6 +118,7 @@
 		DB83FB2E223DBDA2005750D2 /* Quozzy */ = {
 			isa = PBXGroup;
 			children = (
+				E4EE7BDE30BF1E4C009D4C92 /* QuozzyRelease.entitlements */,
 				E496AD242F553969000C3E05 /* Loading_QuozzySeasons.png */,
 				2D6C56ED2F47881400C84D04 /* Quozzy.entitlements */,
 				DB83FB45223DBE5C005750D2 /* Addon */,
@@ -471,7 +473,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_ENTITLEMENTS = Quozzy/Quozzy.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Quozzy/QuozzyRelease.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 14;
 				DEVELOPMENT_TEAM = 9JKF54FFAZ;
