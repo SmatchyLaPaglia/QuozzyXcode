@@ -1842,3 +1842,8 @@ points — may look soft on retina.
 ## Letterquake rebrand — mockup only, no Lua yet (2026-11-29/30)
 - New name Letterquake; haiku + seasonal themes are to be dropped; fault-line/quake visual identity. Full spec, palette, fonts, quake timings, tap behavior and open items: `LETTERQUAKE.md`. Runnable mockup: `mockups/letterquake.html` (source of truth for geometry/behavior), sketch: `mockups/letterquake-sketch.png`.
 - Mockup's letter-change rules deliberately mirror the game: percent of tiles per difficulty (Board.lua `REROLL_DIFFICULTY_PERCENT`), board-size tap cycle 4/5/6 and `MIN_WORD_LEN` cycle 3-6 (HaikuMenu.lua ~1335-1348), yellow change accent (`menuFlipTune` red/green/blue defaults 255/200/40).
+
+## CloudKit spike (2026-12-01)
+- Container `iCloud.com.jessewonderclark.letterquake` (entitlements: `Quozzy.entitlements` Debug, `QuozzyRelease.entitlements` Release). Harness `tools/ck_spike.lua` (`CK.status/write/read/query/dump`, load with `tools/dbg.sh -f`). Verified on iPad + XR: account status 1; a public-DB record written on one device is fetched by record name on the other ~2 s later.
+- `CK.query()` fails until the `recordName` (or any queried field) has a Queryable index in the CloudKit Dashboard; fetch-by-recordName needs none. Schema lives in Development until deployed to Production (required before TestFlight).
+- Not tested: silent pushes / CKQuerySubscription (decided to rely on fetch-on-open first).
