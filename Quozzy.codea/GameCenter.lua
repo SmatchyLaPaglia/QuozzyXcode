@@ -432,6 +432,7 @@ local function enterQMatch_inner(q, background)
   end
 
   currentQMatch = ensureQMatchPlayers(q, localPID(), q.otherId or q.opponentId)
+  fetchOpponentResult(q.id, q.opponentId, true)
   -- Stored on the object (not just the local var above) because
   -- computeNextOwedAction (qMatch_qPlayer.lua) needs to read this signal AFTER
   -- startRoundFromCurrentSettings() below has locally generated real board
@@ -578,6 +579,7 @@ function refreshCurrentMatchFromGK(reason)
   if refreshCurrentMatchInFlight then return end
   refreshCurrentMatchInFlight = true
   local matchId = q.id
+  fetchOpponentResult(matchId, q.opponentId)
   local ok = pcall(function()
     objc.GKTurnBasedMatch:loadMatchWithID_withCompletionHandler_(matchId, function(o__match, o__err)
       -- Callback only hands the result over; the merge/reply runs in draw().
@@ -720,9 +722,40 @@ end
 -- exchange trial" for the design this implements -- a score/comment goes out
 -- the instant it's ready, saved into the match in place if I hold the turn or
 -- as a GameKit exchange if I don't. Only the handshake passes the turn.
+-- CloudKit result mirror (ResultStore.lua). My slot goes out once my round is over and my comment
+-- is decided -- the same moment the GameKit "result" leg becomes owed.
+function publishMyResult(q)
+  if not (ResultStore and q and q.id and q.players) then return end
+  local myId = localPID()
+  local me = q.players[myId]
+  if me and me.didPlay == true and me.commentDecided == true then
+    ResultStore.put(q.id, myId, me)
+  end
+end
+
+-- A fetched opponent record arrived for a match: fold it into the open match like an exchange
+-- (staged "updated" signal on the end screen), let a finalize become owed, refresh the lists.
+function applyResultStoreSlot(matchId, pid, slot)
+  local q = currentQMatch
+  if q and q.id == matchId then
+    deliverOpponentSlots({ [pid] = slot }, ElapsedTime or 0)
+    if tbm and tbm.isMyTurn then attemptLegSend(q) end
+  end
+  if refreshVsMatchesList then refreshVsMatchesList("resultStore") end
+end
+
+-- Ask CloudKit for the opponent's result on this match (throttled inside ResultStore).
+function fetchOpponentResult(matchId, oppId, force)
+  if not (ResultStore and matchId and oppId) then return end
+  ResultStore.fetch(matchId, oppId, function(slot) applyResultStoreSlot(matchId, oppId, slot) end, force)
+end
+
 function attemptLegSend(q)
   if not (useTurnBased and q and q.id and tbm) then return end
   local myId = localPID()
+  -- Mirror my finished round to CloudKit regardless of what GameKit owes or manages to send
+  -- (idempotent: ResultStore.put skips a payload it already saved this launch).
+  publishMyResult(q)
   local action = computeNextOwedAction(q, myId, tbm.isMyTurn, os.time())
   if not action then return end
 

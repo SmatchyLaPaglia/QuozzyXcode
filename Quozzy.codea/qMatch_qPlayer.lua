@@ -600,6 +600,15 @@ function makeQMatchFromGK(gkMatch, dataTable)
     end
   end
 
+  -- Third source, the reliable one: the opponent's own CloudKit result record, cached by
+  -- ResultStore (fetched on every refresh; see ResultStore.lua).
+  if opponentId and ResultStore then
+    local ck = ResultStore.slotFor(matchId, opponentId)
+    if ck and ResultStore.isNewer(q.players[opponentId], ck) then
+      q.players[opponentId] = ck
+    end
+  end
+
   local finished = finishedAwaitingDecisionByMatchId[matchId]
   if finished and finished.players and finished.players[localId] then
     if serverMe and serverMe.didPlay == true and serverMe.commentDecided == true then

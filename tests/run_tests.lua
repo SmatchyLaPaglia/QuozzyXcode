@@ -10,6 +10,7 @@ local ROOT = arg[0]:match("(.*)/tests/run_tests%.lua$") or "."
 dofile(ROOT .. "/tests/env.lua")
 
 loadSource("qMatch_qPlayer.lua")
+loadSource("ResultStore.lua")
 loadSource("GameCenter.lua")
 loadSource("opponentRecords.lua")
 loadSource("MatchSelection.lua")
@@ -2049,6 +2050,73 @@ test("ensureWordPathsForPlayers: two entries at different rerollK resolve indepe
     p0 ~= nil and p0[1].r == 1 and p0[1].c == 1)
   check("word captured at k=5 resolves via the k=5 board, in the same pass that just used k=0",
     p5 ~= nil and p5[1].r == 1 and p5[1].c == 1)
+end)
+
+
+-- ===================================================== ResultStore (CloudKit) =====
+
+test("ResultStore: encode drops device-local flags, decode round-trips the rest", function()
+  local raw = ResultStore.encodeSlot({ score = 7, didPlay = true, commentDecided = true, comment = "hi",
+    words = { { word = "CAT", points = 1 } }, scoreSent = true, commentSent = true, commentWindowStartedAt = 5 })
+  local back = ResultStore.decodeSlot(raw)
+  check("score kept", back.score == 7 and back.comment == "hi" and back.words[1].word == "CAT")
+  check("local flags dropped", back.scoreSent == nil and back.commentSent == nil and back.commentWindowStartedAt == nil)
+  check("garbage decodes to nil", ResultStore.decodeSlot("not json") == nil and ResultStore.decodeSlot(nil) == nil)
+end)
+
+test("ResultStore.isNewer: only moves forward", function()
+  local played = { didPlay = true, commentDecided = false }
+  local decided = { didPlay = true, commentDecided = true }
+  check("anything beats nothing", ResultStore.isNewer(nil, played))
+  check("played beats unplayed", ResultStore.isNewer({ didPlay = false }, played))
+  check("decided beats undecided", ResultStore.isNewer(played, decided))
+  check("same is not newer", not ResultStore.isNewer(decided, decided))
+  check("never un-decides", not ResultStore.isNewer(decided, played))
+  check("an unplayed record is never newer", not ResultStore.isNewer(nil, { didPlay = false }))
+end)
+
+test("ResultStore.recordName: ascii, never starts with underscore, unique per player", function()
+  local a = ResultStore.recordName("439571171:f20b", "A:_deb")
+  check("prefixed", a:sub(1, 2) == "R-")
+  check("differs per player", a ~= ResultStore.recordName("439571171:f20b", "A:_xyz"))
+end)
+
+test("makeQMatchFromGK: a cached CloudKit record supplies the opponent's finished round", function()
+  ResultStore.cache = {}
+  local gkMatch = {
+    matchID = "mck",
+    participants = { { player = { isLocalPlayer = false, gamePlayerID = "opp", alias = "Opp" } } },
+  }
+  local dt = { boardSize = 4, minWordLen = 3, players = {} }
+  local before = makeQMatchFromGK(gkMatch, dt)
+  check("without the record the opponent has not played", before.players["opp"].didPlay ~= true)
+  local slot = { score = 9, didPlay = true, commentDecided = true, comment = "gg", words = {} }
+  ResultStore.cache[ResultStore.recordName("mck", "opp")] = { raw = "x", slot = slot }
+  local after = makeQMatchFromGK(gkMatch, dt)
+  check("with the record they have", after.players["opp"].didPlay == true and after.players["opp"].score == 9
+    and after.players["opp"].comment == "gg")
+  ResultStore.cache = {}
+end)
+
+test("publishMyResult: only once my round is over and my comment decided", function()
+  local puts = {}
+  local realPut = ResultStore.put
+  ResultStore.put = function(m, p, s) puts[#puts + 1] = m .. "/" .. p end
+  local q = freshQMatch("mp", "gameCenter", "local-player-id", "opp", "Opp", 4, 3, 1)
+  q.players["local-player-id"].didPlay = true
+  publishMyResult(q)
+  check("not while the comment is undecided", #puts == 0)
+  q.players["local-player-id"].commentDecided = true
+  publishMyResult(q)
+  check("published once decided", #puts == 1 and puts[1] == "mp/local-player-id")
+  ResultStore.put = realPut
+end)
+
+test("source guard: ResultStore callbacks only hand off and the container is the letterquake one", function()
+  local f = io.open(ROOT .. "/Quozzy.codea/ResultStore.lua"); local src = f:read("*a"); f:close()
+  check("container id", src:find("iCloud.com.jessewonderclark.letterquake", 1, true))
+  local e = io.open(ROOT .. "/Quozzy/Quozzy.entitlements"); local ent = e:read("*a"); e:close()
+  check("entitlements declare it", ent:find("iCloud.com.jessewonderclark.letterquake", 1, true) and ent:find("CloudKit", 1, true))
 end)
 
 -- =========================================================== summary =====

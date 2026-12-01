@@ -340,6 +340,13 @@ function refreshVsMatchesList(reason)
                   if snap then recordMatchSnapshot(snap) end
                 end
                 if not (finished and viewed) then
+                  -- CloudKit result mirror: publish mine, fetch theirs if still missing.
+                  if not ended then
+                    if publishMyResult then publishMyResult(q) end
+                    if oppId and not (oppData and oppData.didPlay == true and oppData.commentDecided == true) then
+                      fetchOpponentResult(q.id, oppId)
+                    end
+                  end
                   local entry = {
                     id = q.id, gkMatch = m, dataTable = dataTable, q = q,
                     oppId = oppId, oppName = q.opponentName or "Opponent",

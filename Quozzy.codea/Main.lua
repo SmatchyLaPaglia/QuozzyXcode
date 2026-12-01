@@ -1212,6 +1212,7 @@ function draw()
   else
     ok, err = xpcall(drawFrame, debug.traceback)
   end
+  if ResultStore and ResultStore.pump then pcall(ResultStore.pump) end  -- LAST in the frame (see ResultStore.lua)
   if not ok then
     _fatalLog("draw", err)
     pcall(function() setContext(); clip() end)  -- don't leave a half-drawn frame's state behind
