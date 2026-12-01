@@ -2075,10 +2075,40 @@ test("ResultStore.isNewer: only moves forward", function()
   check("an unplayed record is never newer", not ResultStore.isNewer(nil, { didPlay = false }))
 end)
 
-test("ResultStore.recordName: ascii, never starts with underscore, unique per player", function()
+test("ResultStore.recordName: unique per match and player", function()
   local a = ResultStore.recordName("439571171:f20b", "A:_deb")
-  check("prefixed", a:sub(1, 2) == "R-")
   check("differs per player", a ~= ResultStore.recordName("439571171:f20b", "A:_xyz"))
+  check("differs per match", a ~= ResultStore.recordName("439571171:other", "A:_deb"))
+end)
+
+test("ResultStore.handleEvent: a fetched record is cached once and reported to the waiter", function()
+  ResultStore.cache, ResultStore.waiters, ResultStore.fetchBusy = {}, {}, {}
+  local key = ResultStore.recordName("mh", "opp")
+  local got = {}
+  ResultStore.waiters[key] = function(slot) got[#got + 1] = slot end
+  ResultStore.fetchBusy[key] = true
+  local payload = ResultStore.encodeSlot({ didPlay = true, commentDecided = true, score = 5 })
+  ResultStore.handleEvent({ t = "result", match = "mh", player = "opp", payload = payload })
+  check("waiter told, cached", #got == 1 and got[1].score == 5 and ResultStore.slotFor("mh", "opp").score == 5)
+  check("fetch no longer busy", ResultStore.fetchBusy[key] == nil)
+  ResultStore.waiters[key] = function(slot) got[#got + 1] = slot end
+  ResultStore.handleEvent({ t = "result", match = "mh", player = "opp", payload = payload })
+  check("an identical record is not reported again", #got == 1)
+  ResultStore.handleEvent({ t = "missing", match = "mh", player = "opp" })
+  check("missing clears the waiter", ResultStore.waiters[key] == nil)
+  ResultStore.cache = {}
+end)
+
+test("ResultStore.handleEvent: saved confirms a put, error releases it and notes sign-in", function()
+  ResultStore.putBusy, ResultStore.putDone, ResultStore.needsSignIn = {}, {}, false
+  local key = ResultStore.recordName("ms", "me")
+  ResultStore.putBusy[key] = "raw"
+  ResultStore.handleEvent({ t = "saved", match = "ms", player = "me" })
+  check("done, no longer busy", ResultStore.putDone[key] == "raw" and ResultStore.putBusy[key] == nil)
+  ResultStore.putBusy[key] = "raw2"
+  ResultStore.handleEvent({ t = "error", op = "send", match = "ms", player = "me", text = "no account", signIn = true })
+  check("busy released so it retries", ResultStore.putBusy[key] == nil and ResultStore.needsSignIn == true)
+  ResultStore.putDone, ResultStore.needsSignIn = {}, false
 end)
 
 test("makeQMatchFromGK: a cached CloudKit record supplies the opponent's finished round", function()
@@ -2112,9 +2142,11 @@ test("publishMyResult: only once my round is over and my comment decided", funct
   ResultStore.put = realPut
 end)
 
-test("source guard: ResultStore callbacks only hand off and the container is the letterquake one", function()
+test("source guard: CloudKit stays in Swift (no Lua callbacks) and uses the letterquake container", function()
   local f = io.open(ROOT .. "/Quozzy.codea/ResultStore.lua"); local src = f:read("*a"); f:close()
-  check("container id", src:find("iCloud.com.jessewonderclark.letterquake", 1, true))
+  check("no objc callback params in ResultStore.lua", not src:find("o__", 1, true))
+  local s = io.open(ROOT .. "/Quozzy/QuozzyCloud.swift"); local swift = s:read("*a"); s:close()
+  check("container id", swift:find("iCloud.com.jessewonderclark.letterquake", 1, true))
   local e = io.open(ROOT .. "/Quozzy/Quozzy.entitlements"); local ent = e:read("*a"); e:close()
   check("entitlements declare it", ent:find("iCloud.com.jessewonderclark.letterquake", 1, true) and ent:find("CloudKit", 1, true))
 end)

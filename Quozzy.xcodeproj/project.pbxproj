@@ -11,6 +11,7 @@
 		DB0F615922709F060024AE28 /* Quozzy.codea in Resources */ = {isa = PBXBuildFile; fileRef = DB0F615822709F060024AE28 /* Quozzy.codea */; };
 		DB0F615B2270A0FB0024AE28 /* Assets in Resources */ = {isa = PBXBuildFile; fileRef = DB0F615A2270A0FB0024AE28 /* Assets */; };
 		DB83FB30223DBDA2005750D2 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB83FB2F223DBDA2005750D2 /* AppDelegate.swift */; };
+		E4C10D0B2FD0000100C1A001 /* QuozzyCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C10D0B2FD0000100C1A002 /* QuozzyCloud.swift */; };
 		DB83FB32223DBDA2005750D2 /* QuozzyViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB83FB31223DBDA2005750D2 /* QuozzyViewController.swift */; };
 		DB83FB37223DBDA3005750D2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DB83FB36223DBDA3005750D2 /* Assets.xcassets */; };
 		DB83FB3A223DBDA3005750D2 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = DB83FB38223DBDA3005750D2 /* LaunchScreen.storyboard */; };
@@ -44,6 +45,7 @@
 		DB0F615A2270A0FB0024AE28 /* Assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Assets; sourceTree = "<group>"; };
 		DB83FB2C223DBDA2005750D2 /* Quozzy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Quozzy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DB83FB2F223DBDA2005750D2 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		E4C10D0B2FD0000100C1A002 /* QuozzyCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuozzyCloud.swift; sourceTree = "<group>"; };
 		DB83FB31223DBDA2005750D2 /* QuozzyViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuozzyViewController.swift; sourceTree = "<group>"; };
 		DB83FB36223DBDA3005750D2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DB83FB39223DBDA3005750D2 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -124,6 +126,7 @@
 				DB83FB45223DBE5C005750D2 /* Addon */,
 				DBE4204D260B8B0D002BF271 /* README.md */,
 				DB83FB2F223DBDA2005750D2 /* AppDelegate.swift */,
+				E4C10D0B2FD0000100C1A002 /* QuozzyCloud.swift */,
 				DB83FB31223DBDA2005750D2 /* QuozzyViewController.swift */,
 				DB83FB51223DBF71005750D2 /* Quozzy-Bridging-Header.h */,
 				DB83FB36223DBDA3005750D2 /* Assets.xcassets */,
@@ -295,6 +298,7 @@
 				DB83FB32223DBDA2005750D2 /* QuozzyViewController.swift in Sources */,
 				DB83FB54223DBF71005750D2 /* ProjectAddon.mm in Sources */,
 				DB83FB30223DBDA2005750D2 /* AppDelegate.swift in Sources */,
+				E4C10D0B2FD0000100C1A001 /* QuozzyCloud.swift in Sources */,
 				DB83FB7B223DC2E5005750D2 /* ProjectModule.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -6,36 +6,37 @@
 -- of their own (public database, named after match + player, so nobody can overwrite the
 -- other's) and the opponent's device fetches it whenever it refreshes the match.
 -- GameKit still owns matchmaking, the handshake, turns and ending the match; this only patches
--- result delivery. Spec/trial: STRUCTURE.md "CloudKit result store".
+-- result delivery. No pushes: the app reads on open/refresh. Spec: STRUCTURE.md "CloudKit result store".
 --
--- CLAUDE.md rules: every objc callback below only hands off (handOff); all decoding and state
--- changes run in draw(). Everything is pcall'd; with no iCloud the game behaves as before.
+-- The CloudKit work is in Swift (Quozzy/QuozzyCloud.swift, class QZCloud) and NEVER calls Lua: a Lua
+-- callback from CloudKit crashed LuaKit on device (see STRUCTURE.md). Lua calls QZCloud's methods and
+-- collects what happened with `objc.QZCloud.poll` (JSON text) from ResultStore.pump(), once per few
+-- frames. Without QZCloud (Codea editor, tests) everything is a quiet no-op.
 ResultStore = ResultStore or {}
 local RS = ResultStore
 
-RS.CONTAINER = "iCloud.com.jessewonderclark.letterquake"
-RS.RECORD_TYPE = "MatchResult"
--- DISABLED BY DEFAULT: with this on, two-device play crashed the app on device (SIGSEGV inside LuaKit
--- while a CloudKit completion callback ran re-entrantly during an objc.getproperty hop -- see
--- STRUCTURE.md "CloudKit result store"). Flip with `ResultStore.enabled = true` (tools/dbg.sh) to test.
-RS.enabled = (RS.enabled == nil) and false or RS.enabled
+RS.enabled = (RS.enabled == nil) and true or RS.enabled
 RS.FETCH_MIN_INTERVAL = 6          -- seconds between fetches of the same record
+RS.POLL_EVERY = 15                 -- frames between polls of the Swift event queue
 RS.cache = RS.cache or {}          -- key -> { raw = string, slot = table }
 RS.putDone = RS.putDone or {}      -- key -> raw last confirmed saved (this launch)
 RS.putBusy = RS.putBusy or {}      -- key -> raw currently being saved
 RS.fetchBusy = RS.fetchBusy or {}  -- key -> true while a fetch is in flight
-RS.fetchAt = RS.fetchAt or {}      -- key -> ElapsedTime of the last fetch start
+RS.fetchAt = RS.fetchAt or {}      -- key -> time of the last fetch start
+RS.waiters = RS.waiters or {}      -- key -> onChanged(slot) for the fetch in flight
 RS.lastError = RS.lastError or nil
+RS.needsSignIn = RS.needsSignIn or false   -- a send/fetch failed for lack of an iCloud account
 
 -- Fields of a player slot that only mean something on the device that owns it.
 local LOCAL_ONLY = { scoreSent = true, commentSent = true, commentWindowStartedAt = true }
 
+local frames = 0
 local function nowT() return ElapsedTime or os.clock() end
 local function log(...) if devLog then devLog("RS", ...) end end
 
--- CloudKit record names: ASCII, <=255 chars, must not start with "_".
+-- Identifies a match+player pair in this module's tables (the Swift side builds its own record name).
 function RS.recordName(matchId, playerId)
-  return "R-" .. tostring(matchId) .. "-" .. tostring(playerId)
+  return tostring(matchId) .. "|" .. tostring(playerId)
 end
 
 function RS.encodeSlot(slot)
@@ -68,141 +69,106 @@ function RS.slotFor(matchId, playerId)
   return c and c.slot or nil
 end
 
-local function available()
-  return RS.enabled and objc and objc.CKContainer and objc.CKRecord and objc.CKRecordID
+local function native()
+  if not (RS.enabled and objc) then return nil end
+  local ok, c = pcall(function() return objc.QZCloud end)
+  if ok and c then return c end
+  return nil
 end
 
-local function db()
-  if not RS.container then RS.container = objc.CKContainer:containerWithIdentifier_(RS.CONTAINER) end
-  return RS.container.publicCloudDatabase
-end
-
-local function errText(e)
-  if not e then return "ok" end
-  local ok, s = pcall(function() return tostring(e.localizedDescription) .. " (code " .. tostring(e.code) .. ")" end)
-  return ok and s or "error"
-end
-
--- Single-flight request queue. CloudKit calls are NOT issued where they are asked for: a call made
--- mid-frame (the vs-list loop, decide -> attemptLegSend) was followed by many other bridge calls, and a
--- completion landing in the middle of those crashed LuaKit on device (SIGSEGV in luaG_typeerror /
--- "attempt to call a boolean value" inside objc.getproperty). So requests only queue here; pump() --
--- called as the LAST thing in draw() -- issues one at a time, with a gap after each completion.
-RS.queue = RS.queue or {}
-RS.inFlight = RS.inFlight or false
-RS.inFlightSince = RS.inFlightSince or 0
-RS.lastDoneAt = RS.lastDoneAt or 0
-RS.GAP = 1.0          -- seconds between one request finishing and the next starting
-RS.WATCHDOG = 25      -- a request that never calls back is abandoned after this long
-
-local function enqueue(fn) RS.queue[#RS.queue + 1] = fn end
-local function requestDone() RS.inFlight = false; RS.lastDoneAt = nowT() end
-
-function RS.pump()
-  if not RS.enabled then return end
-  local now = nowT()
-  if RS.inFlight and now - RS.inFlightSince > RS.WATCHDOG then
-    log("request timed out; abandoning")
-    RS.inFlight = false
-  end
-  if RS.inFlight or #RS.queue == 0 or now - RS.lastDoneAt < RS.GAP then return end
-  local fn = table.remove(RS.queue, 1)
-  RS.inFlight = true
-  RS.inFlightSince = now
-  local ok, e = pcall(fn)
-  if not ok then
-    RS.lastError = tostring(e)
-    log("request setup failed", tostring(e))
-    requestDone()
-  end
-end
-
--- Save my slot. A result is published ONCE, when it is final (round over, comment decided), so
--- this only ever creates the record -- never updates it. Idempotent: skipped when this exact payload
--- is already saved or in flight, so callers can invoke it speculatively; a failed save is retried
--- by the next call. If the record already exists (a relaunch re-sending it, CKErrorServerRecordChanged
--- = 14) it is already there, which counts as success.
--- (An earlier fetch-then-modify version crashed the app on device -- the fetched CKRecord was reused
--- while CloudKit still held it -- and so did setting a CKModifyRecordsOperation block property.
--- A plain saveRecord of a fresh record is the shape that is safe through the bridge.)
+-- Save my slot. A result is published ONCE, when it is final (round over, comment decided).
+-- Idempotent: skipped when this exact payload is already saved or in flight, so callers can invoke
+-- it speculatively; a failed save is retried by the next call (the Swift side reports "error").
 function RS.put(matchId, playerId, slot)
-  if not (available() and matchId and playerId) then return false end
+  local c = native()
+  if not (c and matchId and playerId) then return false end
   local raw = RS.encodeSlot(slot)
   if not raw then return false end
   local key = RS.recordName(matchId, playerId)
   if RS.putDone[key] == raw or RS.putBusy[key] == raw then return false end
   RS.putBusy[key] = raw
-  enqueue(function()
-    local rid = objc.CKRecordID:alloc():initWithRecordName_(key)
-    local rec = objc.CKRecord:alloc():initWithRecordType_recordID_(RS.RECORD_TYPE, rid)
-    rec:setObject_forKey_(tostring(matchId), "matchID")
-    rec:setObject_forKey_(tostring(playerId), "playerID")
-    rec:setObject_forKey_(raw, "payload")
-    rec:setObject_forKey_(os.time(), "updatedAt")
-    db():saveRecord_completionHandler_(rec, function(o__saved, o__errSave)
-      handOff(function(o__errSave) RS._onPut(key, raw, o__errSave) end, o__errSave)
-    end)
-  end)
+  local ok, e = pcall(function() c:resultSend_player_payload_(tostring(matchId), tostring(playerId), raw) end)
+  if not ok then
+    RS.putBusy[key] = nil
+    RS.lastError = tostring(e)
+    log("put failed", tostring(e))
+    return false
+  end
   return true
 end
 
-function RS._onPut(key, raw, o__err)
-  requestDone()
-  RS.putBusy[key] = nil
-  if o__err and tonumber(o__err.code) ~= 14 then
-    RS.lastError = errText(o__err)
-    log("put failed", key, RS.lastError)
-    return
-  end
-  RS.putDone[key] = raw
-  log("put ok", key, o__err and "(already there)" or "")
-end
-
--- Fetch the opponent's record. onChanged(slot) runs (in draw) only when it holds something newer
--- than what's cached. Throttled per record; pass force to skip the throttle.
+-- Fetch the opponent's record. onChanged(slot) runs (from pump, in draw) only when it holds something
+-- newer than what's cached. Throttled per record; pass force to skip the throttle.
 function RS.fetch(matchId, playerId, onChanged, force)
-  if not (available() and matchId and playerId) then return false end
+  local c = native()
+  if not (c and matchId and playerId) then return false end
   local key = RS.recordName(matchId, playerId)
   if RS.fetchBusy[key] then return false end
   local t = nowT()
   if not force and RS.fetchAt[key] and t - RS.fetchAt[key] < RS.FETCH_MIN_INTERVAL then return false end
   RS.fetchAt[key] = t
   RS.fetchBusy[key] = true
-  enqueue(function()
-    local rid = objc.CKRecordID:alloc():initWithRecordName_(key)
-    db():fetchRecordWithID_completionHandler_(rid, function(o__rec, o__err)
-      handOff(function(o__rec, o__err) RS._onFetched(key, onChanged, o__rec, o__err) end, o__rec, o__err)
-    end)
-  end)
+  RS.waiters[key] = onChanged
+  local ok, e = pcall(function() c:resultFetch_player_(tostring(matchId), tostring(playerId)) end)
+  if not ok then
+    RS.fetchBusy[key] = nil
+    RS.waiters[key] = nil
+    RS.lastError = tostring(e)
+    log("fetch failed", tostring(e))
+    return false
+  end
   return true
 end
 
-function RS._onFetched(key, onChanged, o__rec, o__err)
-  requestDone()
-  RS.fetchBusy[key] = nil
-  if o__err then
-    -- 11 = CKErrorUnknownItem: the opponent just hasn't saved anything yet. Normal, not an error.
-    local code = tonumber(o__err.code)
-    if code ~= 11 then
-      RS.lastError = errText(o__err)
-      log("fetch failed", key, RS.lastError)
+-- One event from the Swift queue (see QuozzyCloud.swift). Split out so tests can feed it directly.
+function RS.handleEvent(e)
+  if type(e) ~= "table" then return end
+  local key = RS.recordName(e.match, e.player)
+  if e.t == "saved" then
+    if RS.putBusy[key] then RS.putDone[key] = RS.putBusy[key]; RS.putBusy[key] = nil end
+    log("saved", key)
+  elseif e.t == "result" then
+    RS.fetchBusy[key] = nil
+    local onChanged = RS.waiters[key]
+    RS.waiters[key] = nil
+    local slot = RS.decodeSlot(e.payload)
+    local cached = RS.cache[key]
+    if slot and not (cached and cached.raw == e.payload) then
+      RS.cache[key] = { raw = e.payload, slot = slot }
+      log("fetched", key, "didPlay=", tostring(slot.didPlay), "decided=", tostring(slot.commentDecided))
+      if onChanged then onChanged(slot) end
     end
-    return
+  elseif e.t == "missing" then
+    RS.fetchBusy[key] = nil        -- the opponent just hasn't saved anything yet: normal
+    RS.waiters[key] = nil
+  elseif e.t == "error" then
+    if e.op == "send" then RS.putBusy[key] = nil else RS.fetchBusy[key] = nil; RS.waiters[key] = nil end
+    RS.lastError = tostring(e.text)
+    if e.signIn then RS.needsSignIn = true end
+    log(e.op or "?", "failed", key, tostring(e.text))
   end
-  local raw = o__rec and o__rec:objectForKey_("payload")
-  raw = raw and tostring(raw) or nil
-  local slot = RS.decodeSlot(raw)
-  if not slot then return end
-  local cached = RS.cache[key]
-  if cached and cached.raw == raw then return end
-  RS.cache[key] = { raw = raw, slot = slot }
-  log("fetched", key, "didPlay=", tostring(slot.didPlay), "decided=", tostring(slot.commentDecided))
-  if onChanged then onChanged(slot) end
+end
+
+-- Collect what the Swift side has finished. Called from draw(); cheap (a property read every few frames).
+function RS.pump()
+  local c = native()
+  if not c then return end
+  frames = frames + 1
+  if frames % RS.POLL_EVERY ~= 0 then return end
+  local ok, txt = pcall(function() return c.poll end)
+  if not ok or type(txt) ~= "string" or txt == "[]" then return end
+  local events = RS.decodeSlot(txt)   -- a JSON array decodes to a table too
+  if type(events) ~= "table" then return end
+  for _, e in ipairs(events) do
+    local okE, err = pcall(RS.handleEvent, e)
+    if not okE then log("event failed", tostring(err)) end
+  end
 end
 
 -- One-line status for tools/dbg.sh.
 function RS.status()
   local n = 0
   for _ in pairs(RS.cache) do n = n + 1 end
-  return string.format("enabled=%s cached=%d lastError=%s", tostring(RS.enabled), n, tostring(RS.lastError))
+  return string.format("enabled=%s native=%s cached=%d lastError=%s",
+    tostring(RS.enabled), tostring(native() ~= nil), n, tostring(RS.lastError))
 end
