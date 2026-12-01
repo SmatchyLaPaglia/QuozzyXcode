@@ -47,6 +47,8 @@ Each was learned from a real bug. Details live where noted; these one-liners are
 
 > **Name split:** The app is branded **Vivaldi-ku** to users (home-screen `CFBundleDisplayName`, TestFlight, + the in-game loading screen — formerly "Kotoba", before that "Quozzy"). Everything internal is still **Quozzy** and stays that way: the Xcode target/scheme (`Quozzy`), the Codea bundle (`Quozzy.codea`), the executable/process name (`Quozzy` — so `log show ... process == "Quozzy"` is correct), and the bundle ID (`com.jessewonderclark.quozzyseasons`). Don't "fix" internal `Quozzy` references to `Vivaldi-ku` — it would break diagnostics and orphan App Store/GameCenter identity. The static launch-screen PNG (`Loading_QuozzySeasons`) still shows "Quozzy" baked into the art; regenerating it is a separate art task.
 
+> **Rebrand in progress:** the app is moving to **Letterquake** with a new fault-line/quake look (haiku and seasonal themes dropped). Only an approved HTML mockup exists so far — see `LETTERQUAKE.md` and `mockups/letterquake.html`. Until Lua work starts, everything below describes the current Vivaldi-ku code.
+
 ## Running the Project
 
 - **On device**: Open `Quozzy.codea` in the Codea app on iPad — it runs immediately in the editor.

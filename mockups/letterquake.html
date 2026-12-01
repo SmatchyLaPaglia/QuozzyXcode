@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letterquake Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Arvo:wght@700&family=Bitter:wght@700&family=DM+Serif+Display&family=Lilita+One&family=Passion+One:wght@700&family=Paytone+One&family=Rokkitt:wght@700&family=Syne:wght@700&family=Titan+One&family=Unbounded:wght@700&family=Zilla+Slab:wght@700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --sky: #80c3e1;
+    --ground: #1e5769;
+    --mark: #164a5b;
+    --tile: #70a7d2;
+    --tile-rim: #5b94c2;
+    --chalk: #f4fafd;
+    --panel-bg: #0f2c37;
+    --panel-fg: #dcecf3;
+    --panel-accent: #80c3e1;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0b1f27; color: var(--panel-fg); font-family: system-ui, -apple-system, sans-serif; }
+  body { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; justify-content: center; align-items: flex-start; }
+
+  #fit { position: relative; flex: none; align-self: flex-start; overflow: hidden; border-radius: 18px; box-shadow: 0 8px 40px #0008; }
+  #stage { position: absolute; left: 0; top: 0; width: 1390px; height: 2000px; transform-origin: 0 0; overflow: hidden; background: var(--sky); user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  #world { position: absolute; inset: 0; will-change: transform; }
+  #bg { position: absolute; left: -100px; top: -100px; width: 1590px; height: 2200px; }
+  #crack { cursor: pointer; }
+
+  .it { position: absolute; transform-origin: 50% 50%; font-family: var(--ff, 'Barlow Condensed'), system-ui, sans-serif; font-weight: 700; font-synthesis: none; letter-spacing: .02em; color: var(--chalk); }
+  .title { font-family: var(--ft, 'Zilla Slab'), serif; display: flex; align-items: center; justify-content: center; line-height: 1; font-weight: 700; }
+  .tile, .btn, .circle {
+    background: var(--tile);
+    border: 8px solid var(--tile-rim);
+    box-shadow: inset 0 0 0 3px #86b5da;
+  }
+  .tile { display: flex; align-items: center; justify-content: center; line-height: 1; cursor: pointer; }
+  .btn { display: flex; flex-direction: column; justify-content: center; padding: 0 28px; font-size: calc(80px * var(--fz, 1)); line-height: 1; cursor: pointer; transition: filter .1s; }
+  .btn:active, .circle:active { filter: brightness(1.15); }
+  .circle { border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .label { font-size: calc(54px * var(--fz, 1)); line-height: 1; white-space: nowrap; }
+  .hint { color: var(--tile); font-size: calc(46px * var(--fz, 1)); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .toast { position: absolute; left: 695px; top: 1000px; transform: translate(-50%, -50%); background: rgba(14, 42, 54, .94); border: 6px solid #ffd028; color: #ffd028; border-radius: 24px; padding: 22px 44px; font: 700 calc(50px * var(--fz, 1)) var(--ff, 'Paytone One'), sans-serif; letter-spacing: .03em; white-space: nowrap; opacity: 0; transition: opacity .4s; pointer-events: none; z-index: 5; }
+  .toast.show { opacity: 1; transition-duration: .1s; }
+  .bar { background: var(--chalk); border-radius: 8px; }
+  .chip { position: absolute; pointer-events: none; }
+
+  @media (min-width: 761px) { #fit { position: sticky; top: 12px; } }
+
+  /* ---------- control panel ---------- */
+  #panel { flex: 0 0 300px; background: var(--panel-bg); border-radius: 18px; padding: 18px; font-size: 14px; line-height: 1.35; }
+  #panel h1 { font-size: 18px; margin: 0 0 2px; color: var(--panel-accent); }
+  #panel p { margin: 0 0 12px; opacity: .75; }
+  #panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; margin: 16px 0 6px; opacity: .6; }
+  #panel label.row { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  #panel input[type=checkbox] { accent-color: var(--panel-accent); width: 18px; height: 18px; }
+  #panel .slider { display: grid; grid-template-columns: 78px 1fr 36px; align-items: center; gap: 8px; padding: 4px 0; }
+  #panel input[type=range] { width: 100%; accent-color: var(--panel-accent); }
+  #panel button { font: inherit; border: 0; border-radius: 10px; padding: 10px 12px; cursor: pointer; background: #1d4a5c; color: var(--panel-fg); }
+  #panel button:hover { background: #26607a; }
+  #panel button.go { width: 100%; background: var(--panel-accent); color: #0b2a36; font-weight: 700; font-size: 17px; padding: 14px; }
+  #panel button.go:hover { background: #9bd2ea; }
+  #fontsTitle button, #fontsText button { }
+  #fontsTitle button, #fontsText button { font-size: 18px; font-weight: 700; font-synthesis: none; letter-spacing: .02em; }
+  #diff button.on, #fontsTitle button.on, #fontsText button.on { background: var(--panel-accent); color: #0b2a36; }
+  .fonts .grp { grid-column: 1 / -1; font-size: 11px; opacity: .55; margin-top: 6px; }
+  .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  kbd { background: #1d4a5c; border-radius: 4px; padding: 1px 6px; }
+</style>
+</head>
+<body>
+
+<div id="fit">
+  <div id="stage">
+    <div id="world"></div>
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+<aside id="panel">
+  <h1>Letterquake mockup</h1>
+  <p>Tap the board, the fault, or <kbd>Space</kbd> to quake. Pick what shakes below.</p>
+  <button class="go" id="go">QUAKE!</button>
+
+  <h2>What shakes</h2>
+  <label class="row"><input type="checkbox" data-t="whole" checked> Whole screen</label>
+  <label class="row"><input type="checkbox" data-t="fault" checked> Fault line (tremor)</label>
+  <label class="row"><input type="checkbox" data-t="widen" checked> Fault widens &amp; ticks flick</label>
+  <label class="row"><input type="checkbox" data-t="ground" checked> Mountains / ground</label>
+  <label class="row"><input type="checkbox" data-t="tiles" checked> Board tiles (each its own jitter)</label>
+  <label class="row"><input type="checkbox" data-t="words" checked> OUT / DO tiles</label>
+  <label class="row"><input type="checkbox" data-t="title" checked> Title letters</label>
+  <label class="row"><input type="checkbox" data-t="retilt" checked> Title letters settle at new angles <button id="resetTilt" style="padding:3px 8px;font-size:12px;margin-left:auto">reset</button></label>
+  <label class="row"><input type="checkbox" data-t="buttons" checked> Menu buttons</label>
+  <label class="row"><input type="checkbox" data-t="corner" checked> Records / About</label>
+  <label class="row"><input type="checkbox" data-t="debris" checked> Falling debris chips</label>
+  <label class="row"><input type="checkbox" data-t="haptic" checked> Haptic buzz (phones)</label>
+
+  <h2>Letter changes (like the game)</h2>
+  <div class="presets" id="diff" style="grid-template-columns:1fr 1fr 1fr">
+    <button data-d="10">Easy<br>10%</button>
+    <button data-d="30" class="on">Normal<br>30%</button>
+    <button data-d="100">Hard<br>100%</button>
+  </div>
+
+  <h2>Presets</h2>
+  <div class="presets">
+    <button data-p="fault">Fault only</button>
+    <button data-p="faultboard">Fault + board</button>
+    <button data-p="screen">Whole screen</button>
+    <button data-p="all">Everything</button>
+  </div>
+
+  <h2>Title font</h2>
+  <div class="presets fonts" id="fontsTitle"></div>
+  <h2>Text font (tiles, buttons, labels)</h2>
+  <div class="presets fonts" id="fontsText"></div>
+
+  <h2>Feel</h2>
+  <div class="slider"><span>Intensity</span><input id="intensity" type="range" min="1" max="10" step="0.5" value="5"><output id="intensityO">5</output></div>
+  <div class="slider"><span>Duration</span><input id="duration" type="range" min="0.3" max="4" step="0.1" value="0.6"><output id="durationO">0.6s</output></div>
+  <div class="slider"><span>Title rattle</span><input id="titleRattle" type="range" min="1" max="16" step="0.5" value="10"><output id="titleRattleO">10</output></div>
+  <div class="slider"><span>Disarray room</span><input id="room" type="range" min="1" max="10" step="0.5" value="3.5"><output id="roomO">3.5</output></div>
+  <label class="row"><input type="checkbox" id="auto"> Auto-quake every 6s</label>
+</aside>
+
+<script>
+const W = 1390, H = 2000;
+const $ = s => document.querySelector(s);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const world = $('#world'), stage = $('#stage'), fitEl = $('#fit');
+
+/* ---------- background: sky, mountains, fault ---------- */
+const L = [[700,400],[690,470],[640,560],[628,590],[665,640],[665,730],[700,800],[760,860],[765,960],[735,1010],[640,1050],[570,1100],[565,1150],[600,1190],[690,1230],[760,1330],[770,1400],[720,1430],[690,1490],[650,1560],[600,1630],[560,1690],[545,1750],[535,1790]];
+const R = [[810,400],[800,450],[785,490],[820,560],[830,650],[820,710],[830,750],[790,830],[775,880],[790,940],[775,1000],[765,1100],[785,1170],[835,1230],[870,1290],[810,1360],[790,1400],[770,1430],[730,1490],[690,1550],[640,1610],[600,1670],[560,1740],[538,1790]];
+const crackPts = L.concat(R.slice().reverse()).map(p => p.join(',')).join(' ');
+const groundPts = [[-100,2100],[-100,440],[0,430],[40,385],[100,350],[150,312],[185,335],[245,308],[290,318],[360,350],[440,395],[500,420],[535,442],[600,432],[690,430],[810,430],[900,385],[960,368],[1030,352],[1100,362],[1180,395],[1290,405],[1490,405],[1490,2100]].map(p => p.join(',')).join(' ');
+const ticks = [[15,380,60,360],[240,315,265,310],[885,390,940,375],[1190,375,1275,408],[1320,382,1360,382],[785,460,790,520],[650,585,660,600],[775,730,805,715],[600,1070,640,1035],[598,1135,625,1190],[735,1400,790,1370],[625,1510,650,1470],[545,1590,600,1600],[680,1560,705,1550]];
+
+$('#world').innerHTML = `
+<svg id="bg" viewBox="-100 -100 1590 2200" xmlns="http://www.w3.org/2000/svg">
+  <rect x="-100" y="-100" width="1590" height="2200" fill="var(--sky)"/>
+  <g id="groundG">
+    <polygon points="${groundPts}" fill="var(--ground)" stroke="#6bb2d4" stroke-width="14" stroke-linejoin="round" paint-order="stroke"/>
+  </g>
+  <g id="faultG">
+    <polygon id="crack" points="${crackPts}" fill="var(--sky)" stroke="var(--sky)" stroke-width="0" stroke-linejoin="round"/>
+    <g id="ticks" stroke="var(--mark)" stroke-width="12" stroke-linecap="round">
+      ${ticks.map(t => `<line x1="${t[0]}" y1="${t[1]}" x2="${t[2]}" y2="${t[3]}"/>`).join('')}
+    </g>
+  </g>
+</svg>`;
+const groundG = $('#groundG'), faultG = $('#faultG'), crack = $('#crack'), tickLines = [...document.querySelectorAll('#ticks line')];
+tickLines.forEach(l => l._base = ['x1','y1','x2','y2'].map(a => +l.getAttribute(a)));
+
+/* ---------- items ---------- */
+const groups = { title: [], tiles: [], words: [], buttons: [], corner: [] };
+function item(group, cx, cy, w, h, rot, cls, html) {
+  const el = document.createElement('div');
+  el.className = 'it ' + cls;
+  el.style.cssText = `left:${cx - w / 2}px;top:${cy - h / 2}px;width:${w}px;height:${h}px;`;
+  if (html != null) el.innerHTML = html;
+  world.appendChild(el);
+  const it = { el, rot, ph: [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28)], ph2: [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28)], cx, cy };
+  el.style.transform = `rotate(${rot}deg)`;
+  groups[group].push(it);
+  return it;
+}
+const wobble = el => el.style.borderRadius = '18px';
+
+// title: letters step down toward the Q at the fault
+[['L',110,155,-10,170],['E',215,150,-5,170],['T',320,170,8,170],['T',410,210,10,170],['E',510,195,14,170],['R',625,232,22,170],
+ ['Q',770,222,0,175],['U',910,245,-6,175],['A',1035,232,-4,175],['K',1155,212,-18,175],['E',1290,232,26,175]]
+  .forEach(([c,x,y,r,s]) => { const it = item('title', x, y, 130, s, r, 'title', c); it.el.style.fontSize = `calc(${s}px * var(--fzt, 1))`; });
+groups.title.forEach(t => { t.orig = t.rot; t.keep = true; });
+
+// board (4x4 / 5x5 / 6x6 in the same footprint, grid rotated like the sketch) and dice-minimum display
+const BOARD = { cx: 340, cy: 815, span: 4 * 128 + 3 * 18, rot: -8 };
+const letterPool = 'EEEEEEEEAAAAIIIIOOOONNNNRRRTTTLLLSSSUUDDGBCMPFHVWYKJXZ'.split('').concat(['Qu']);
+const sketchLetters = ['T','I','C','L','M','O','U','F','S','E','Z','O','N','E','T','N'];
+const DICE_POS = [[945,672,6],[1105,710,8],[1262,765,14],[985,880,-6],[1135,925,-8],[1285,975,-10]];
+const DICE_WORDS = { 3: ['OUT','RIP','SAG'], 4: ['SLIP','CRAG','DUST'], 5: ['OUTDO','QUAKE','FAULT'], 6: ['TREMOR','LETTER','SHAKEN'] };
+let boardN = 4, diceN = 5;
+groups.hintBoard = []; groups.hintDice = [];
+
+function buildBoard(n, letters) {
+  groups.tiles.forEach(t => t.el.remove()); groups.tiles.length = 0;
+  const gap = { 4: 18, 5: 14, 6: 12 }[n], size = (BOARD.span - (n - 1) * gap) / n, step = size + gap, a = BOARD.rot * Math.PI / 180;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const lx = (c - (n - 1) / 2) * step, ly = (r - (n - 1) / 2) * step;
+    const x = BOARD.cx + lx * Math.cos(a) - ly * Math.sin(a), y = BOARD.cy + lx * Math.sin(a) + ly * Math.cos(a);
+    const ch = letters ? letters[r * n + c] : pick(letterPool);
+    const it = item('tiles', x, y, size, size, BOARD.rot + rnd(-5, 5), 'tile', ch);
+    it.fs = size * 0.72; it.letter = ch; it.el.dataset.kind = 'board'; it.el.style.borderRadius = size * 0.14 + 'px';
+    it.el.style.borderWidth = Math.max(5, size * 0.0625) + 'px';
+    it.el.style.fontSize = `calc(${ch.length > 1 ? it.fs * .8 : it.fs}px * var(--fz, 1))`;
+  }
+}
+function buildDice(n, word) {
+  groups.words.forEach(t => t.el.remove()); groups.words.length = 0;
+  word = word || pick(DICE_WORDS[n]);
+  for (let i = 0; i < n; i++) {
+    const [x, y, r] = DICE_POS[i];
+    const it = item('words', x, y, 128, 128, r, 'tile', word[i]);
+    it.fs = 92; it.letter = word[i]; it.el.dataset.kind = 'dice'; it.el.style.borderRadius = '18px';
+    it.el.style.fontSize = 'calc(92px * var(--fz, 1))';
+  }
+  // "tap to change" hint sits under the last row of dice
+  const last = groups.words.slice(n > 3 ? 3 : 0), hx = last.reduce((m, t) => m + t.cx, 0) / last.length, hy = last.reduce((m, t) => m + t.cy, 0) / last.length + 112;
+  groups.hintDice.forEach(t => t.el.remove()); groups.hintDice.length = 0;
+  const h = item('hintDice', hx, hy, 340, 60, 9, 'label hint', 'tap to change'); h.el.dataset.kind = 'dice';
+}
+buildBoard(4, sketchLetters);
+buildDice(5, 'OUTDO');
+{ const h = item('hintBoard', 300, 1180, 340, 60, -8, 'label hint', 'tap to change'); h.el.dataset.kind = 'board'; }
+
+// menu buttons straddling the fault
+[['WEEKLY<br>BEST',695,1285,370,185,-14,'font-size:calc(68px * var(--fz, 1));'],['NEW<br>GAME',882,1522,350,190,2,'align-items:flex-start;padding-top:22px;'],['REMATCH',995,1808,400,215,12,'align-items:center;font-size:calc(82px * var(--fz, 1));']]
+  .forEach(([t,x,y,w,h,r,css]) => { const it = item('buttons', x, y, w, h, r, 'btn', t); it.el.style.cssText += css; wobble(it.el); });
+
+// records / about
+{ const rec = item('corner', 225, 1585, 205, 205, 0, 'circle', `<svg width="110" height="80" viewBox="0 0 110 80"><g stroke="#f4fafd" stroke-width="9" stroke-linecap="round"><line x1="6" y1="10" x2="104" y2="10"/><line x1="6" y1="40" x2="104" y2="40"/><line x1="6" y1="70" x2="104" y2="70"/></g></svg>`); }
+{ item('corner', 225, 1450, 260, 70, 0, 'label', 'RECORDS'); }
+{ const ab = item('corner', 360, 1792, 225, 225, 0, 'circle', `<svg width="30" height="130" viewBox="0 0 30 130"><circle cx="15" cy="12" r="7" fill="#f4fafd"/><line x1="15" y1="48" x2="15" y2="122" stroke="#f4fafd" stroke-width="9" stroke-linecap="round"/></svg>`); }
+{ item('corner', 360, 1635, 200, 70, 0, 'label', 'ABOUT'); }
+
+/* ---------- options ---------- */
+const opts = {};
+document.querySelectorAll('[data-t]').forEach(cb => { opts[cb.dataset.t] = cb.checked; cb.addEventListener('change', () => opts[cb.dataset.t] = cb.checked); });
+const presets = {
+  fault: ['fault','widen','debris'],
+  faultboard: ['fault','widen','tiles','debris'],
+  screen: ['whole','debris'],
+  all: ['whole','fault','widen','ground','tiles','words','title','buttons','corner','debris','haptic'],
+};
+document.querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-t]').forEach(cb => { cb.checked = presets[b.dataset.p].includes(cb.dataset.t); opts[cb.dataset.t] = cb.checked; });
+  startQuake();
+}));
+const intensity = $('#intensity'), duration = $('#duration');
+const titleRattle = $('#titleRattle'), room = $('#room');
+room.addEventListener('input', () => $('#roomO').textContent = room.value);
+titleRattle.addEventListener('input', () => $('#titleRattleO').textContent = titleRattle.value);
+intensity.addEventListener('input', () => $('#intensityO').textContent = intensity.value);
+duration.addEventListener('input', () => $('#durationO').textContent = (+duration.value).toFixed(1) + 's');
+let autoTimer = null;
+$('#auto').addEventListener('change', e => { clearInterval(autoTimer); if (e.target.checked) autoTimer = setInterval(startQuake, 6000); });
+
+/* ---------- font options ---------- */
+const FONTS = [
+  ['Your picks'],['Archivo Black',.88],['Lilita One',1.05],
+  ['Chunky, like Lilita'],['Titan One',.9],['Paytone One',.95],['Passion One',1.15],
+  ['Wide / geometric, like Archivo'],['Unbounded',.78],['Syne',.9],
+  ['Small serifs'],['Bitter',1],['Zilla Slab',1.1],['Arvo',.95],['Rokkitt',1.15],['DM Serif Display',1.05],
+];
+const fontList = FONTS.filter(f => f.length > 1);
+const fontIdx = n => fontList.findIndex(f => f[0] === n);
+function setFont(kind, i) {
+  const f = fontList[i];
+  stage.style.setProperty(kind === 'title' ? '--ft' : '--ff', `'${f[0]}'`);
+  stage.style.setProperty(kind === 'title' ? '--fzt' : '--fz', f[1]);
+  document.querySelectorAll(kind === 'title' ? '#fontsTitle button' : '#fontsText button').forEach((b, j) => b.classList.toggle('on', i === j));
+}
+[['title', '#fontsTitle', 'Zilla Slab'], ['text', '#fontsText', 'Paytone One']].forEach(([kind, sel, dflt]) => {
+  FONTS.forEach(f => {
+    if (f.length === 1) { const h = document.createElement('div'); h.className = 'grp'; h.textContent = f[0]; $(sel).appendChild(h); return; }
+    const i = fontList.indexOf(f), b = document.createElement('button');
+    b.textContent = f[0]; b.style.fontFamily = `'${f[0]}', sans-serif`;
+    b.addEventListener('click', () => setFont(kind, i));
+    $(sel).appendChild(b);
+  });
+  setFont(kind, fontIdx(dflt));
+});
+
+/* ---------- letter-change difficulty ---------- */
+let changePct = 30;
+document.querySelectorAll('[data-d]').forEach(b => b.addEventListener('click', () => {
+  changePct = +b.dataset.d;
+  document.querySelectorAll('[data-d]').forEach(x => x.classList.toggle('on', x === b));
+  startQuake();
+}));
+
+/* ---------- quake ---------- */
+const AMP = { whole: 16, fault: 12, ground: 9, tiles: 11, words: 11, title: 5, buttons: 10, corner: 7 };
+let quake = null, raf = 0, chips = [], lastT = 0;
+const envelope = t => Math.sin(Math.min(t / 0.1, 1) * Math.PI / 2) * Math.pow(1 - t, 1.4);
+const shake = (ph, tm, a) => a * 0.55 * (Math.sin(tm * 71 + ph[0]) + 0.6 * Math.sin(tm * 113 + ph[1]) + 0.35 * Math.sin(tm * 37 + ph[2]));
+
+function startQuake() {
+  const dur = duration.value * 1000;
+  groups.title.forEach((it, i) => {
+    it.r0 = it.rot; it.r1 = it.rot; it.ox0 = it.ox || 0; it.oy0 = it.oy || 0; it.ox1 = it.ox0; it.oy1 = it.oy0;
+    if (opts.retilt) {
+      // random walk: each quake nudges every letter further from where it was, up to the "room" limit
+      const q = i === 6, v = +room.value, walk = (cur, orig, lim) => Math.max(orig - lim, Math.min(orig + lim, cur + rnd(-.6, .6) * lim));
+      it.ox1 = keepX(it, walk(it.ox0, 0, q ? 7 * v : 19 * v)); it.oy1 = keepY(it, walk(it.oy0, 0, q ? 5 * v : 14 * v));
+      it.r1 = walk(it.r0, it.orig, q ? 2.5 * v : 7 * v);
+    }
+  });
+  quake = { t0: performance.now(), dur, nextSwap: groups.words.map(() => 0) };
+  // board: only a share of the tiles change (the game's difficulty %), each at its own moment
+  const n = Math.max(1, Math.round(groups.tiles.length * changePct / 100));
+  const chosen = new Set(groups.tiles.map((_, i) => i).sort(() => Math.random() - .5).slice(0, n));
+  groups.tiles.forEach((t, i) => {
+    t.chg = chosen.has(i); t.done = !t.chg;
+    t.at = rnd(0.1, 0.7);
+    if (t.chg) { do { t.final = pick(letterPool); } while (t.final === t.letter); }
+  });
+  // dice-minimum display (OUT / DO): every letter changes, one after another
+  const cur = groups.words.map(w => w.letter).join(''); let nw;
+  do { nw = pick(DICE_WORDS[diceN]); } while (nw === cur);
+  groups.words.forEach((w, i) => { w.final = nw[i]; w.at = 0.12 + 0.55 * i / (groups.words.length - 1); w.done = false; });
+  if (opts.haptic && navigator.vibrate) navigator.vibrate([40, 30, 60, 30, 40, 30, 30]);
+  if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(frame); }
+}
+
+const DICE_LETTERS = letterPool.filter(l => l.length === 1);
+
+function setTile(t, letter) {
+  t.letter = letter;
+  t.el.textContent = letter;
+  t.el.style.fontSize = `calc(${letter.length > 1 ? t.fs * .8 : t.fs}px * var(--fz, 1))`;
+}
+
+function applyGroup(list, on, tm, amp, env, drAmp = 3) {
+  for (const it of list) {
+    const k = on ? env : 0;
+    const dx = on ? shake(it.ph, tm, amp) * k : 0, dy = on ? shake(it.ph2, tm, amp) * k : 0, dr = on ? shake([it.ph[1], it.ph[2], it.ph2[0]], tm, drAmp) * k : 0;
+    writeT(it, dx, dy, dr);
+  }
+}
+// title letters are kept fully on screen (rotated bounding box ~ 85px wide, 100px tall, plus room for a whole-screen shake)
+const keepX = (it, tx) => it.keep ? Math.max(100 - it.cx, Math.min(W - 100 - it.cx, tx)) : tx;
+const keepY = (it, ty) => it.keep ? Math.max(115 - it.cy, Math.min(H - 115 - it.cy, ty)) : ty;
+function writeT(it, dx, dy, dr) {
+  it.dx = dx; it.dy = dy; it.dr = dr;
+  it.el.style.transform = `translate(${keepX(it, dx + (it.ox || 0))}px,${keepY(it, dy + (it.oy || 0))}px) rotate(${it.rot + dr}deg) scale(${it.sc || 1})`;
+}
+
+// the old tile is cloned and drops away like avalanche debris; the real tile already shows the new letter
+let falls = [];
+function changeTile(t, now) {
+  const old = t.el.cloneNode(true);
+  old.style.pointerEvents = 'none';
+  world.appendChild(old);
+  falls.push({ el: old, t, x: t.dx || 0, y: t.dy || 0, r: t.dr || 0, vx: rnd(-70, 110), vy: 0, vr: rnd(-160, 220), age: 0, hold: rnd(0.08, 0.2) });
+  if (opts.debris) spawnChips(5, t.cx, t.cy, 36);
+  setTile(t, t.final); t.done = true; t.hlAt = now;
+}
+
+// a changed letter turns yellow for ~1s (with a quick pop), then fades back to chalk
+const YEL = [255, 208, 40], CHALK = [244, 250, 253];
+function updateHighlights(now) {
+  let live = false;
+  for (const t of groups.tiles.concat(groups.words)) {
+    if (!t.hlAt) continue;
+    const age = (now - t.hlAt) / 1000;
+    if (age >= 1.4) { t.hlAt = 0; t.sc = 1; t.el.style.color = ''; writeT(t, 0, 0, 0); continue; }
+    live = true;
+    const k = age < 1 ? 0 : (age - 1) / 0.4;
+    t.el.style.color = `rgb(${YEL.map((y, i) => Math.round(y + (CHALK[i] - y) * k)).join(',')})`;
+    const pop = age < 0.35 ? 1 + 0.3 * (1 - age / 0.35) : 1;
+    if (pop !== t.sc) { t.sc = pop; if (!quake) writeT(t, 0, 0, 0); }
+  }
+  return live;
+}
+
+function spawnChips(n, ox, oy, spread) {
+  for (let i = 0; i < n; i++) {
+    const side = Math.random() < 0.5 ? L : R, p = ox == null ? pick(side) : [ox + rnd(-spread, spread), oy + rnd(-spread, spread)], el = document.createElement('div');
+    const s = rnd(6, 18);
+    el.className = 'chip';
+    el.style.cssText = `width:${s}px;height:${s * rnd(.6, 1.1)}px;background:${pick(['#164a5b','#164a5b','#80c3e1','#70a7d2'])};left:0;top:0;`;
+    world.appendChild(el);
+    chips.push({ el, x: p[0] + rnd(-12, 12), y: p[1], vx: rnd(-90, 90) + (side === L ? -40 : 40), vy: rnd(-260, -60), r: rnd(0, 360), vr: rnd(-400, 400), life: 0, max: rnd(.7, 1.5) });
+  }
+}
+
+function frame(now) {
+  const dt = Math.min((now - lastT) / 1000, 0.05); lastT = now;
+  let env = 0, tm = 0;
+  if (quake) {
+    const t = (now - quake.t0) / quake.dur;
+    tm = (now - quake.t0) / 1000;
+    if (t >= 1) { finishQuake(); }
+    else {
+      env = envelope(t) * (intensity.value / 5);
+      world.style.transform = opts.whole ? `translate(${shake([1,2,3], tm, AMP.whole) * env}px,${shake([4,5,6], tm, AMP.whole) * env}px) rotate(${shake([2,4,1], tm, 0.8) * env}deg)` : '';
+      groundG.setAttribute('transform', opts.ground ? `translate(${shake([7,8,9], tm, AMP.ground) * env} ${shake([3,1,2], tm, AMP.ground) * env})` : '');
+      faultG.setAttribute('transform', opts.fault ? `translate(${shake([2,9,4], tm, AMP.fault) * env} ${shake([6,3,8], tm, AMP.fault * .6) * env})` : '');
+      crack.setAttribute('stroke-width', opts.widen ? Math.max(0, env) * 16 : 0);
+      tickLines.forEach((l, i) => {
+        const b = l._base, j = opts.widen ? env * 10 : 0;
+        l.setAttribute('x1', b[0] + shake([i, 1, 2], tm, j)); l.setAttribute('y1', b[1] + shake([2, i, 1], tm, j));
+        l.setAttribute('x2', b[2] + shake([i, 3, 2], tm, j)); l.setAttribute('y2', b[3] + shake([4, i, 1], tm, j));
+      });
+      applyGroup(groups.tiles, opts.tiles, tm, AMP.tiles, env);
+      applyGroup(groups.words, opts.words, tm, AMP.words, env);
+      applyGroup(groups.hintBoard, opts.tiles, tm, AMP.tiles, env);
+      applyGroup(groups.hintDice, opts.words, tm, AMP.words, env);
+      // each title letter eases toward its own new resting angle while it rattles
+      const ease = 1 - Math.pow(1 - Math.min(t / 0.85, 1), 3);
+      groups.title.forEach(it => { it.rot = it.r0 + (it.r1 - it.r0) * ease; it.ox = it.ox0 + (it.ox1 - it.ox0) * ease; it.oy = it.oy0 + (it.oy1 - it.oy0) * ease; });
+      applyGroup(groups.title, opts.title, tm, AMP.title * titleRattle.value, env, titleRattle.value * 5);
+      applyGroup(groups.buttons, opts.buttons, tm, AMP.buttons, env);
+      applyGroup(groups.corner, opts.corner, tm, AMP.corner, env);
+      // board + dice display: old tile breaks loose and falls, the new letter shows underneath in yellow
+      for (const tl of groups.tiles.concat(groups.words)) if (!tl.done && t >= tl.at) changeTile(tl, now);
+      if (opts.debris) spawnChips(Math.random() < env * .9 ? Math.ceil(env * 1.5) : 0);
+    }
+  }
+  // falling old tiles: shudder in place, then slide off and tumble
+  falls = falls.filter(f => {
+    f.age += dt;
+    if (f.age > f.hold) { f.vy += 2800 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.vr * dt; }
+    f.el.style.transform = `translate(${f.x}px,${f.y}px) rotate(${f.t.rot + f.r}deg)`;
+    if (f.t.cy + f.y > H + 200) { f.el.remove(); return false; }
+    return true;
+  });
+  // debris physics
+  chips = chips.filter(c => {
+    c.life += dt; if (c.life > c.max) { c.el.remove(); return false; }
+    c.vy += 1500 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.r += c.vr * dt;
+    c.el.style.transform = `translate(${c.x}px,${c.y}px) rotate(${c.r}deg)`;
+    c.el.style.opacity = Math.min(1, 2 * (1 - c.life / c.max));
+    return true;
+  });
+  const hl = updateHighlights(now);
+  raf = (quake || chips.length || falls.length || hl) ? requestAnimationFrame(frame) : 0;
+}
+
+function finishQuake() {
+  quake = null;
+  world.style.transform = '';
+  groundG.removeAttribute('transform'); faultG.removeAttribute('transform');
+  crack.setAttribute('stroke-width', 0);
+  tickLines.forEach(l => ['x1','y1','x2','y2'].forEach((a, i) => l.setAttribute(a, l._base[i])));
+  groups.title.forEach(it => { it.rot = it.r1; it.ox = it.ox1; it.oy = it.oy1; });
+  for (const g of Object.values(groups)) for (const it of g) writeT(it, 0, 0, 0);
+  for (const t of groups.tiles.concat(groups.words)) if (!t.done) changeTile(t, performance.now());
+}
+
+$('#resetTilt').addEventListener('click', e => {
+  e.preventDefault(); if (quake) return;
+  groups.title.forEach(it => { it.rot = it.orig; it.ox = 0; it.oy = 0; writeT(it, 0, 0, 0); });
+});
+
+/* ---------- triggers ---------- */
+$('#go').addEventListener('click', startQuake);
+let toastTimer = 0;
+function showToast(msg) {
+  const el = $('#toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1700);
+}
+function tapBoard() {
+  boardN = boardN === 4 ? 5 : boardN === 5 ? 6 : 4;
+  buildBoard(boardN);
+  showToast(`NOW PLAYING WITH ${boardN}x${boardN} BOARD`);
+  startQuake();
+}
+function tapDice() {
+  diceN = diceN >= 6 ? 3 : diceN + 1;
+  buildDice(diceN);
+  showToast(`MINIMUM WORD LENGTH SET TO ${diceN} LETTERS`);
+  startQuake();
+}
+world.addEventListener('pointerdown', e => {
+  const k = e.target.closest('[data-kind]');
+  if (k) (k.dataset.kind === 'board' ? tapBoard : tapDice)();
+});
+crack.addEventListener('pointerdown', startQuake);
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); startQuake(); } });
+
+/* ---------- fit to viewport ---------- */
+function fit() {
+  const wide = innerWidth > 760;
+  const availW = innerWidth - (wide ? 340 : 0) - 24;
+  const availH = wide ? innerHeight - 24 : Infinity;
+  const k = Math.min(availW / W, availH / H);
+  fitEl.style.width = W * k + 'px'; fitEl.style.height = H * k + 'px';
+  stage.style.transform = `scale(${k})`;
+}
+addEventListener('resize', fit); fit();
+</script>
+</body>
+</html>
