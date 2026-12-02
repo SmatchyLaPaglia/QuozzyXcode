@@ -13,9 +13,10 @@
 //  `objc.QZCloud.poll` (JSON text, once every few frames) -- the pattern TerminalGang's TGCloud uses.
 //
 //  Events:
-//    {t = "saved", match, player}              my result is in CloudKit (or already was)
+//    {t = "saved", match, player, payload}     my result (exactly this payload) is in CloudKit
 //    {t = "result", match, player, payload}    a player's result, fetched
 //    {t = "missing", match, player}            no record yet
+//    {t = "deleted", match, player}            my record is gone (or never existed)
 //    {t = "error", op, match, player, text, signIn}
 //
 
@@ -54,8 +55,9 @@ import CloudKit
         return CKRecord.ID(recordName: "R-\(safe(match))-\(safe(player))")
     }
 
-    /// A result is final when it is sent, so this only creates the record; one that already exists
-    /// (a resend after a relaunch) counts as saved.
+    /// Writes my record, replacing whatever it held: the score goes out when the round ends and the
+    /// same record is rewritten once the comment is decided. Only the player's own device writes it
+    /// (the name holds the player id; the public database lets only the creator change a record).
     @objc static func resultSend(_ match: String, player: String, payload: String) {
         let record = CKRecord(recordType: recordType, recordID: recordID(match, player))
         record["matchID"] = match as NSString
@@ -64,13 +66,30 @@ import CloudKit
         record["updatedAt"] = NSNumber(value: Int(Date().timeIntervalSince1970))
         Task {
             do {
-                _ = try await db.save(record)
-                post(["t": "saved", "match": match, "player": player])
-            } catch let error as CKError where error.code == .serverRecordChanged {
-                post(["t": "saved", "match": match, "player": player]) // already there
+                let (saved, _) = try await db.modifyRecords(saving: [record], deleting: [],
+                                                            savePolicy: .allKeys, atomically: false)
+                if let result = saved[record.recordID] { _ = try result.get() }
+                post(["t": "saved", "match": match, "player": player, "payload": payload])
             } catch {
                 NSLog("🧑‍💻 [swift] QZCloud send %@: %@", match, String(describing: error))
                 post(["t": "error", "op": "send", "match": match, "player": player,
+                      "text": error.localizedDescription,
+                      "signIn": (error as? CKError)?.code == .notAuthenticated])
+            }
+        }
+    }
+
+    /// Removes my record once it has served its purpose (ResultStore.cleanup, 30 days on).
+    @objc static func resultDelete(_ match: String, player: String) {
+        Task {
+            do {
+                _ = try await db.deleteRecord(withID: recordID(match, player))
+                post(["t": "deleted", "match": match, "player": player])
+            } catch let error as CKError where error.code == .unknownItem {
+                post(["t": "deleted", "match": match, "player": player])
+            } catch {
+                NSLog("🧑‍💻 [swift] QZCloud delete %@: %@", match, String(describing: error))
+                post(["t": "error", "op": "delete", "match": match, "player": player,
                       "text": error.localizedDescription,
                       "signIn": (error as? CKError)?.code == .notAuthenticated])
             }

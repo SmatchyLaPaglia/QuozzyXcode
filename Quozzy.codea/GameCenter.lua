@@ -62,10 +62,9 @@ local function buildFinalTurnDataAndOutcome(commentText)
       break
     end
   end
+  -- Both scores are enough: comments travel through CloudKit (ResultStore.lua), which still takes
+  -- them after GameKit has ended the match.
   if not (oppId and oppData and oppData.didPlay and q.players[pid].didPlay) then return nil, nil, nil end
-  -- Both comments must be decided before GameKit's match ends: after that nobody can send
-  -- anything into it, so an undecided comment would be lost for good.
-  if not (oppData.commentDecided == true and q.players[pid].commentDecided == true) then return nil, nil, nil end
 
   q.players[pid].words = q.players[pid].words or {}
   q.players[pid].wordTimes = q.players[pid].wordTimes or {}
@@ -171,12 +170,11 @@ function currentFinalCommentPhase()
     opponentPlayer  = oppData,
     opponentPlayed  = (oppData ~= nil and oppData.didPlay == true),
     -- I can compose once I've played and haven't already locked in a
-    -- decision — independent of whose GameKit turn it currently is.
-    -- `recordOutcomeApplied` excludes both an already-finalized live match
-    -- and a reconstructed historical view (RecordsUI.lua sets it
-    -- explicitly for the latter; it never carries commentDecided at all,
-    -- so that alone wouldn't have excluded it).
-    localCanCompose = (me.commentDecided ~= true) and (q.recordOutcomeApplied ~= true),
+    -- decision — independent of whose GameKit turn it currently is, and
+    -- even after the match has ended (the comment goes to CloudKit).
+    -- A reconstructed historical view (RecordsUI.lua, source "history")
+    -- never carries commentDecided, so it's excluded explicitly.
+    localCanCompose = (me.commentDecided ~= true) and (q.source ~= "history"),
   }
 end
 
@@ -609,8 +607,12 @@ function pollEndScreenMatch()
   if currentQMatch.source == "history" then return end   -- a snapshot, nothing live to update
   local myId = localPID()
   local waiting = false
+  local now = os.time()
   for pid, pdata in pairs(currentQMatch.players or {}) do
-    if pid ~= myId and not (pdata.didPlay == true and pdata.commentDecided == true) then waiting = true end
+    -- Their score, then their comment until it's decided or its 24 h window has passed.
+    if pid ~= myId and (not ResultStore or ResultStore.awaitingResult(pdata, now, currentQMatch.lastUpdated)) then
+      waiting = true
+    end
   end
   if not waiting then return end
   local now = ElapsedTime or 0
@@ -662,7 +664,10 @@ function deliverOpponentSlots(slots, now)
     if pid ~= myId and opponentSlotWouldChange(q, pid, slot) then changed = true end
   end
   if not changed then return false end
-  if state == STATE_END then
+  -- Staged only while the results are on screen: the comment prompt covers them (EndScreen.lua
+  -- draws it instead), and a staged update waits for the results to draw -- so the turn holder
+  -- would wait for its own comment before ending a match whose opponent just played.
+  if state == STATE_END and not (commentPromptActive and commentPromptActive()) then
     local pend = endScreenPendingUpdate
     if not (pend and pend.matchId == q.id) then
       pend = { matchId = q.id, slots = {}, applyAt = (now or 0) + ENDSCREEN_UPDATE_SIGNAL_SECONDS }
@@ -687,6 +692,8 @@ function applyDueEndScreenUpdate(now)
   end
   endScreenPendingUpdate = nil
   devLog("end screen: opponent update applied", pend.matchId)
+  -- Their score may be what the turn holder was waiting for to end the match.
+  if tbm and tbm.isMyTurn then attemptLegSend(currentQMatch) end
   return true
 end
 
@@ -721,14 +728,15 @@ end
 -- retried in place rather than restarted. See MULTIPLAYER_DESIGN.md "GameKit
 -- exchange trial" for the design this implements -- a score/comment goes out
 -- the instant it's ready, saved into the match in place if I hold the turn or
--- as a GameKit exchange if I don't. Only the handshake passes the turn.
--- CloudKit result mirror (ResultStore.lua). My slot goes out once my round is over and my comment
--- is decided -- the same moment the GameKit "result" leg becomes owed.
+-- to CloudKit if I don't (a GameKit exchange only where CloudKit is unavailable).
+-- Only the handshake passes the turn.
+-- CloudKit result mirror (ResultStore.lua). My slot goes out as soon as my round is over (score),
+-- and again once my comment is decided; ResultStore skips repeats and never writes an older slot.
 function publishMyResult(q)
   if not (ResultStore and q and q.id and q.players) then return end
   local myId = localPID()
   local me = q.players[myId]
-  if me and me.didPlay == true and me.commentDecided == true then
+  if me and me.didPlay == true then
     ResultStore.put(q.id, myId, me)
   end
 end
@@ -783,17 +791,27 @@ function attemptLegSend(q)
     -- board -- the recipient already has everything they need to run
     -- their own reroll sequence (seed, from the handshake) and never
     -- needs mine again after that.
+    -- Copies, not the live slots: onLegSendSucceeded marks what the payload carried, and
+    -- the live slot may move on (comment decided) while this one is still in flight.
+    local function copySlot(slot)
+      if type(slot) ~= "table" then return slot end
+      local c = {}
+      for k, v in pairs(slot) do c[k] = v end
+      return c
+    end
     local payload
     if action.via == "exchange" then
       payload = {
-        players     = { [myId] = q.players[myId] },
+        players     = { [myId] = copySlot(q.players[myId]) },
         lastUpdated = os.time(),
       }
     else
+      local players = {}
+      for pid, slot in pairs(q.players) do players[pid] = copySlot(slot) end
       payload = {
         boardSize   = q.boardSize or boardSize,
         minWordLen  = q.minWordLen or MIN_WORD_LEN,
-        players     = q.players,
+        players     = players,
         lastUpdated = os.time(),
       }
       if action.kind == "handshake" then
@@ -826,7 +844,7 @@ function attemptLegSend(q)
     if action.kind == "handshake" then
       awaitingHandshakeSend = true
       attachRecordSync()
-    elseif action.kind == "result" or action.kind == "score" or action.kind == "comment" then
+    elseif action.kind == "score" or action.kind == "comment" or action.kind == "result" then
       attachRecordSync()
     end
     pending = { kind = action.kind, via = action.via, turnData = payload, attempts = 0 }
@@ -845,28 +863,35 @@ end
 -- Kept as its own testable function rather than inline in either
 -- callback so the kind-dispatch (what actually changed, given which send just
 -- succeeded) has real test coverage.
-function onLegSendSucceeded(matchId)
-  local pending = pendingTurnSendsByMatchId[matchId]
+-- sentPending: the entry that was actually sent, when the caller knows it. A newer entry may have
+-- replaced it while it was in flight (the comment decided while the score was still sending): then
+-- only what the sent one carried is marked, and the newer entry stays queued.
+function onLegSendSucceeded(matchId, sentPending)
+  local current = pendingTurnSendsByMatchId[matchId]
+  local pending = sentPending or current
   if not pending then return end
+  local superseded = current ~= pending
 
   if currentQMatch and currentQMatch.id == matchId and currentQMatch.players then
     if pending.kind == "handshake" then
       currentQMatch.needsInitialHandshake = false
     else
-      local me = currentQMatch.players[localPID()]
-      -- The full players table is always sent regardless of which kind
-      -- triggered this send, so mark whichever of score/comment were
-      -- already true locally -- avoids a redundant follow-up send for the
-      -- rare case both became ready before either went out.
-      if me then
-        if me.didPlay then me.scoreSent = true end
-        if me.commentDecided then me.commentSent = true end
+      local myId = localPID()
+      local me = currentQMatch.players[myId]
+      -- Mark what the sent payload carried (score, and the comment if it was decided by
+      -- then) -- not what's true locally now, which may be newer than what went out.
+      local sent = pending.turnData and pending.turnData.players and pending.turnData.players[myId] or me
+      if me and sent then
+        if sent.didPlay then me.scoreSent = true end
+        if sent.commentDecided then me.commentSent = true end
       end
     end
   end
 
-  pendingTurnSendsByMatchId[matchId] = nil
-  persistPendingTurnSends()
+  if not superseded then
+    pendingTurnSendsByMatchId[matchId] = nil
+    persistPendingTurnSends()
+  end
 
   if pending.kind == "handshake" and awaitingHandshakeSend
      and currentQMatch and currentQMatch.id == matchId then
@@ -902,6 +927,11 @@ function onLegSendSucceeded(matchId)
     -- this snapshot's own slot, and must survive a relaunch so the retry
     -- sweep doesn't resend.
     persistFinishedAwaitingDecision()
+  end
+
+  -- The score may have finished sending after the comment was decided: send what's owed next.
+  if pending.kind ~= "handshake" and not superseded and currentQMatch and currentQMatch.id == matchId then
+    attemptLegSend(currentQMatch)
   end
 end
 
@@ -997,13 +1027,16 @@ function attemptPendingLegSend(matchId)
       local myId = localPID()
       local mine = pending.turnData and pending.turnData.players and pending.turnData.players[myId]
       if mine and ResultStore.isPublished(matchId, myId, mine) then
-        onLegSendSucceeded(matchId)
+        onLegSendSucceeded(matchId, pending)
       else
         if mine then ResultStore.put(matchId, myId, mine) end
         -- check again shortly (the Swift side confirms asynchronously); gives up quietly after a
-        -- while -- the foreground sweep (retryPendingHandshakeSends) tries again later
+        -- while -- the foreground sweep (retryPendingHandshakeSends) tries again later. A newer
+        -- entry (the comment, replacing the score) runs its own checks.
         if pending.attempts < 40 then
-          tween.delay(1.5, function() attemptPendingLegSend(matchId) end)
+          tween.delay(1.5, function()
+            if pendingTurnSendsByMatchId[matchId] == pending then attemptPendingLegSend(matchId) end
+          end)
         end
       end
       return
@@ -1011,7 +1044,7 @@ function attemptPendingLegSend(matchId)
 
     if pending.via == "exchange" then
       tbm:sendExchangeWithDataTable(pending.turnData, onSendFailed, function()
-        onLegSendSucceeded(matchId)
+        onLegSendSucceeded(matchId, pending)
       end)
       return
     end
@@ -1021,7 +1054,7 @@ function attemptPendingLegSend(matchId)
     -- saveTurnWithDataTable resolves any completed exchanges in the same call.
     if pending.via == "save" then
       tbm:saveTurnWithDataTable(pending.turnData, onSendFailed, function()
-        onLegSendSucceeded(matchId)
+        onLegSendSucceeded(matchId, pending)
       end)
       return
     end

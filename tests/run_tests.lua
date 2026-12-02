@@ -38,6 +38,7 @@ local function reset()
   endedMatchBadgeIds = {}
   commentMatchBadgeIds = {}
   tbm = FakeTBM.new()
+  if ResultStore and ResultStore.resetForTests then ResultStore.resetForTests() end
 end
 
 local function eq(a, b)
@@ -527,42 +528,41 @@ test("buildFinalTurnDataAndOutcome: finalize payload does not carry boardTiles",
   check("no boardTiles on the finalize payload", sent and sent.boardTiles == nil)
 end)
 
-test("finalizeCompletedTurnBasedMatch: refuses while the opponent's comment is undecided", function()
+test("finalizeCompletedTurnBasedMatch: ends the match on both scores, with neither comment decided", function()
+  -- Comments go through CloudKit, which takes them after GameKit has ended the match.
+  useTurnBased = true
+  tbm.isMyTurn = true
+  tbm.currentMatch = {}
+  currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3, 999)
+  currentQMatch.players["local-player-id"].didPlay = true
+  currentQMatch.players["opp"].didPlay = true
+  check("finalized", finalizeCompletedTurnBasedMatch(nil) == true)
+  check("match ended once", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 1)
+end)
+
+test("finalizeCompletedTurnBasedMatch: still refuses until the opponent has played", function()
   useTurnBased = true
   tbm.isMyTurn = true
   tbm.currentMatch = {}
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3, 999)
   currentQMatch.players["local-player-id"].didPlay = true
   currentQMatch.players["local-player-id"].commentDecided = true
-  currentQMatch.players["opp"].didPlay = true
   check("refused", finalizeCompletedTurnBasedMatch(nil) == false)
   check("match not ended", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 0)
 end)
 
-test("closing the end screen as turn holder doesn't end the match before the opponent comments (live bug 10-22)", function()
-  -- Invitee holds the turn, both played, my comment already locked, the
-  -- creator still hasn't commented. Closing used to end the match on the
-  -- spot, so the creator's comment could never be sent.
+test("turn holder ends the match as soon as both have played; my comment prompt stays up afterwards", function()
+  -- Invitee holds the turn; the creator already played. My round ending is enough.
   useTurnBased = true
   tbm.isMyTurn = true
   tbm.currentMatch = {}
-  state = STATE_END
-  justFinishedLiveGame = false
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3, 999)
-  local me, opp = currentQMatch.players["local-player-id"], currentQMatch.players["opp"]
-  me.didPlay, me.scoreSent, me.commentDecided, me.commentSent = true, true, true, true
-  opp.didPlay = true
-
-  disposeEndScreenAndReturnToMenu()
-
-  check("match not ended", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 0)
-  check("back at the menu", state == STATE_MENU)
-
-  -- ...and the creator's comment arriving later still finalizes it normally.
-  state = STATE_MENU
-  opp.commentDecided, opp.comment = true, "nice one"
-  attemptLegSend(currentQMatch)
-  check("finalizes once both comments are in", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 1)
+  currentQMatch.players["opp"].didPlay = true
+  currentQMatch.players["opp"].score = 3
+  score, foundWords = 9, {"WORD"}
+  endGameRound()
+  check("ended at round end, before any comment", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 1)
+  check("comment composer still available", shouldShowFinalCommentComposer() == true)
 end)
 
 test("attemptPendingLegSend: a send queued for a match GameKit already ended is dropped, not retried forever", function()
@@ -747,7 +747,7 @@ test("endGameRound: single player just records local score, no GK involvement", 
   check("no GK sends", #tbm.sentCalls == 0)
 end)
 
-test("endGameRound: multiplayer holds the result until the comment is decided, then sends it in one save", function()
+test("endGameRound: multiplayer saves the score at once, then the comment as a second save", function()
   useTurnBased = true
   tbm.isMyTurn = true
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
@@ -757,49 +757,53 @@ test("endGameRound: multiplayer holds the result until the comment is decided, t
   check("local score recorded", currentQMatch.players["local-player-id"].score == 23)
   check("didPlay true", currentQMatch.players["local-player-id"].didPlay == true)
   check("awaiting comment flag set", currentQMatch.awaitingCommentBeforeFinalization == true)
-  check("nothing sent while the comment is undecided (one send per round, not two)",
-    #tbm.saveCalls == 0 and #tbm.exchangeSentCalls == 0 and #tbm.sentCalls == 0)
+  check("score saved at round end, before the comment",
+    #tbm.saveCalls == 1 and tbm.saveCalls[1].dataTable.players["local-player-id"].score == 23
+    and tbm.saveCalls[1].dataTable.players["local-player-id"].commentDecided ~= true)
   decideComment("nice board")
-  check("score and comment saved together in one write",
-    #tbm.saveCalls == 1
-    and tbm.saveCalls[1].dataTable.players["local-player-id"].score == 23
-    and tbm.saveCalls[1].dataTable.players["local-player-id"].comment == "nice board")
+  check("comment saved as a second write",
+    #tbm.saveCalls == 2 and tbm.saveCalls[2].dataTable.players["local-player-id"].comment == "nice board")
   check("turn not passed (no banner for the opponent)", #tbm.sentCalls == 0)
 end)
 
-test("result send: marks score AND comment sent so nothing is re-sent; a second comment decision is a no-op", function()
+test("result sends without CloudKit: score exchange, then comment exchange; nothing re-sent after", function()
   useTurnBased = true
   tbm.isMyTurn = false
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
   score, foundWords = 4, {"CAT"}
   endGameRound()
-  decideComment("gg")
   local me = currentQMatch.players["local-player-id"]
-  check("one exchange for the whole round", #tbm.exchangeSentCalls == 1)
-  check("exchange carries score and comment together",
-    tbm.exchangeSentCalls[1].players["local-player-id"].score == 4
-    and tbm.exchangeSentCalls[1].players["local-player-id"].comment == "gg")
+  check("score went out at round end", #tbm.exchangeSentCalls == 1
+    and tbm.exchangeSentCalls[1].players["local-player-id"].score == 4
+    and me.scoreSent == true and me.commentSent ~= true)
+  decideComment("gg")
+  check("comment went out second", #tbm.exchangeSentCalls == 2
+    and tbm.exchangeSentCalls[2].players["local-player-id"].comment == "gg")
   check("scoreSent and commentSent both set", me.scoreSent == true and me.commentSent == true)
   attemptLegSend(currentQMatch)
-  check("nothing more owed", #tbm.exchangeSentCalls == 1 and pendingTurnSendsByMatchId["m1"] == nil)
+  check("nothing more owed", #tbm.exchangeSentCalls == 2 and pendingTurnSendsByMatchId["m1"] == nil)
 end)
 
-test("result send without the turn: goes to CloudKit only, no GameKit exchange; confirmed when saved", function()
+test("result send without the turn: CloudKit only, score first then the comment rewrites the record", function()
   useTurnBased = true
   tbm.isMyTurn = false
   local sent = {}
   objc.QZCloud = { resultSend_player_payload_ = function(self, m, p, raw) sent[#sent + 1] = { m, p, raw } end }
-  ResultStore.enabled, ResultStore.putBusy, ResultStore.putDone = true, {}, {}
   local realDelay = tween.delay
   tween.delay = function() end   -- no re-check timer in the test; re-check by hand
   currentQMatch = freshQMatch("mc", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
   score, foundWords = 4, {"CAT"}
   endGameRound()
-  decideComment("gg")
-  check("saved to CloudKit", #sent == 1 and sent[1][1] == "mc" and sent[1][2] == "local-player-id")
+  check("score saved to CloudKit at round end", #sent == 1 and sent[1][1] == "mc" and sent[1][2] == "local-player-id"
+    and json.decode(sent[1][3]).commentDecided ~= true)
   check("no GameKit exchange", #tbm.exchangeSentCalls == 0)
-  check("still pending until CloudKit confirms", pendingTurnSendsByMatchId["mc"] ~= nil)
-  ResultStore.handleEvent({ t = "saved", match = "mc", player = "local-player-id" })
+  decideComment("gg")
+  check("comment waits for the score's save in flight", #sent == 1)
+  ResultStore.handleEvent({ t = "saved", match = "mc", player = "local-player-id", payload = sent[1][3] })
+  check("then the comment rewrites the record", #sent == 2 and json.decode(sent[2][3]).comment == "gg"
+    and json.decode(sent[2][3]).commentDecided == true)
+  check("still pending until CloudKit confirms the comment", pendingTurnSendsByMatchId["mc"] ~= nil)
+  ResultStore.handleEvent({ t = "saved", match = "mc", player = "local-player-id", payload = sent[2][3] })
   attemptPendingLegSend("mc")
   local me = currentQMatch.players["local-player-id"]
   check("confirmed: marked sent, nothing pending", me.scoreSent == true and me.commentSent == true
@@ -807,7 +811,62 @@ test("result send without the turn: goes to CloudKit only, no GameKit exchange; 
   check("still no GameKit exchange", #tbm.exchangeSentCalls == 0)
   tween.delay = realDelay
   objc.QZCloud = nil
-  ResultStore.putBusy, ResultStore.putDone = {}, {}
+end)
+
+test("comment decided while the score save is in flight: score marked first, the comment follows", function()
+  useTurnBased = true
+  tbm.isMyTurn = true
+  tbm.saveTurnWithDataTable = function(self, dt, onFail, onOk) self.saveCalls[#self.saveCalls + 1] = { dataTable = dt, onOk = onOk } end
+  currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
+  score, foundWords = 5, {"CAT"}
+  endGameRound()                       -- score save in flight
+  decideComment("later")
+  local me = currentQMatch.players["local-player-id"]
+  tbm.saveCalls[1].onOk()              -- the score save finishes
+  check("score marked sent", me.scoreSent == true)
+  check("comment NOT marked sent by the score's success", me.commentSent ~= true)
+  local commentSave = nil
+  local i = 2
+  while i <= #tbm.saveCalls do        -- finish every save in order, like GameKit would
+    local c = tbm.saveCalls[i]
+    if c.dataTable.players["local-player-id"].comment == "later" then commentSave = c end
+    c.onOk()
+    i = i + 1
+  end
+  check("a save carried the comment", commentSave ~= nil)
+  check("comment marked once its own save lands", me.commentSent == true and pendingTurnSendsByMatchId["m1"] == nil)
+end)
+
+test("turn holder still on its comment prompt ends the match when the opponent's score arrives", function()
+  useTurnBased = true
+  tbm.isMyTurn = true
+  tbm.currentMatch = {}
+  state = STATE_END
+  currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
+  local me = currentQMatch.players["local-player-id"]
+  me.didPlay, me.scoreSent = true, true          -- played first, comment not decided yet
+  local realPrompt = commentPromptActive
+  commentPromptActive = function() return true end
+  applyResultStoreSlot("m1", "opp", { didPlay = true, score = 4, words = {}, commentDecided = false })
+  check("merged straight away (nothing staged behind the prompt)", endScreenPendingUpdate == nil
+    and currentQMatch.players["opp"].didPlay == true)
+  check("match ended", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 1)
+  commentPromptActive = realPrompt
+end)
+
+test("turn holder on the results screen ends the match once the staged opponent score applies", function()
+  useTurnBased = true
+  tbm.isMyTurn = true
+  tbm.currentMatch = {}
+  state = STATE_END
+  currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
+  local me = currentQMatch.players["local-player-id"]
+  me.didPlay, me.scoreSent, me.commentDecided, me.commentSent = true, true, true, true
+  applyResultStoreSlot("m1", "opp", { didPlay = true, score = 4, words = {}, commentDecided = false })
+  check("staged behind the 'updated' signal", endScreenPendingUpdate ~= nil)
+  check("not ended before it applies", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 0)
+  applyDueEndScreenUpdate(1e9)
+  check("ended once applied", #tbm.wonCalls + #tbm.lostCalls + #tbm.tiedCalls == 1)
 end)
 
 -- ---- enterQMatch: needsInitialHandshake flag threading (hazard #1) -------
@@ -1313,12 +1372,12 @@ test("shouldShowFinalCommentComposer: hidden for a reconstructed historical matc
   check("composer hidden", shouldShowFinalCommentComposer() == false)
 end)
 
-test("shouldShowFinalCommentComposer: hidden once the match has already been finalized", function()
+test("shouldShowFinalCommentComposer: still shown after the turn holder finalized (comment goes to CloudKit)", function()
   useTurnBased = true
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
   currentQMatch.players["local-player-id"].didPlay = true
   currentQMatch.recordOutcomeApplied = true -- set by finalizeCompletedTurnBasedMatch
-  check("composer hidden", shouldShowFinalCommentComposer() == false)
+  check("composer shown", shouldShowFinalCommentComposer() == true)
 end)
 
 -- ---- badges: "game ended" and "opponent commented" -----------------------
@@ -1443,68 +1502,60 @@ test("computeNextOwedAction: nothing owed before I've finished playing", functio
   check("nil", computeNextOwedAction(q, "me", true, os.time()) == nil)
 end)
 
-test("computeNextOwedAction: nothing owed after I finish until my comment is decided (result is one send)", function()
+test("computeNextOwedAction: score owed the moment I finish, before any comment decision", function()
   for _, iHold in ipairs({ true, false }) do
     local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
     q.players["me"].didPlay = true
     q.players["me"].commentDecided = false
-    check("nil (hold=" .. tostring(iHold) .. ")", computeNextOwedAction(q, "me", iHold, os.time()) == nil)
+    local a = computeNextOwedAction(q, "me", iHold, os.time())
+    check("score (hold=" .. tostring(iHold) .. ")", a and a.kind == "score"
+      and a.via == (iHold and "save" or "exchange"))
   end
 end)
 
-test("computeNextOwedAction: result owed via in-place save once the comment is decided", function()
-  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-  q.players["me"].didPlay, q.players["me"].commentDecided = true, true
-  local a = computeNextOwedAction(q, "me", true, os.time())
-  check("result via save", a and a.kind == "result" and a.via == "save")
-end)
-
-test("computeNextOwedAction: result owed via exchange when I don't hold the turn", function()
-  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-  q.players["me"].didPlay, q.players["me"].commentDecided = true, true
-  local a = computeNextOwedAction(q, "me", false, os.time())
-  check("result via exchange", a and a.kind == "result" and a.via == "exchange")
-end)
-
-test("computeNextOwedAction: a match an older build left with the score out but the comment not is re-sent as a result", function()
+test("computeNextOwedAction: nothing more owed after the score while the comment is undecided", function()
   local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
   q.players["me"].didPlay, q.players["me"].scoreSent = true, true
-  q.players["me"].commentDecided = true
-  local a = computeNextOwedAction(q, "me", true, os.time())
-  check("result via save", a and a.kind == "result" and a.via == "save")
+  check("nil", computeNextOwedAction(q, "me", true, os.time()) == nil)
 end)
 
-test("computeNextOwedAction: nothing owed once score+comment both sent and opponent unresolved", function()
+test("computeNextOwedAction: comment owed once decided, after the score went out", function()
+  for _, iHold in ipairs({ true, false }) do
+    local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
+    q.players["me"].didPlay, q.players["me"].scoreSent = true, true
+    q.players["me"].commentDecided = true
+    local a = computeNextOwedAction(q, "me", iHold, os.time())
+    check("comment (hold=" .. tostring(iHold) .. ")", a and a.kind == "comment"
+      and a.via == (iHold and "save" or "exchange"))
+  end
+end)
+
+test("computeNextOwedAction: score still goes first if both are ready", function()
+  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
+  q.players["me"].didPlay, q.players["me"].commentDecided = true, true
+  local a = computeNextOwedAction(q, "me", true, os.time())
+  check("score", a and a.kind == "score")
+end)
+
+test("computeNextOwedAction: nothing owed once score+comment both sent and opponent unplayed", function()
   local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
   q.players["me"].didPlay, q.players["me"].scoreSent = true, true
   q.players["me"].commentDecided, q.players["me"].commentSent = true, true
   check("nil", computeNextOwedAction(q, "me", true, os.time()) == nil)
 end)
 
-test("computeNextOwedAction: finalize once both sides fully resolved and I hold the turn", function()
-  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-  q.players["me"].didPlay, q.players["me"].scoreSent = true, true
-  q.players["me"].commentDecided, q.players["me"].commentSent = true, true
-  q.players["opp"].didPlay, q.players["opp"].commentDecided = true, true
-  local a = computeNextOwedAction(q, "me", true, os.time())
-  check("finalize", a and a.kind == "finalize")
+test("computeNextOwedAction: finalize once both have played and I hold the turn, comments or not", function()
+  for _, decided in ipairs({ true, false }) do
+    local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
+    q.players["me"].didPlay = true
+    q.players["me"].commentDecided = decided
+    q.players["opp"].didPlay, q.players["opp"].commentDecided = true, decided
+    local a = computeNextOwedAction(q, "me", true, os.time())
+    check("finalize (comments decided=" .. tostring(decided) .. ")", a and a.kind == "finalize")
+  end
 end)
 
-test("computeNextOwedAction: finalize takes priority over a redundant comment send, even if my own commentSent is still false", function()
-  -- Regression case: if I'm the second side to become fully resolved (e.g.
-  -- decideComment just locked my comment), my own commentSent flag hasn't
-  -- been marked true yet (that only happens once a send actually succeeds) --
-  -- but since the finalize call carries the same full payload, sending a
-  -- "comment" leg first would be a pointless extra round trip.
-  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-  q.players["me"].didPlay, q.players["me"].scoreSent = true, true
-  q.players["me"].commentDecided = true -- commentSent deliberately left false
-  q.players["opp"].didPlay, q.players["opp"].commentDecided = true, true
-  local a = computeNextOwedAction(q, "me", true, os.time())
-  check("finalize, not comment", a and a.kind == "finalize")
-end)
-
-test("computeNextOwedAction: nothing owed if both resolved but I don't hold the turn (not my job to finalize)", function()
+test("computeNextOwedAction: not my job to finalize without the turn -- only my own sends", function()
   local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
   q.players["me"].didPlay, q.players["me"].scoreSent = true, true
   q.players["me"].commentDecided, q.players["me"].commentSent = true, true
@@ -1512,27 +1563,16 @@ test("computeNextOwedAction: nothing owed if both resolved but I don't hold the 
   check("nil", computeNextOwedAction(q, "me", false, os.time()) == nil)
 end)
 
-test("computeNextOwedAction: 'result' (not finalize) if opponent played but hasn't decided -- saved in place, never a turn pass", function()
-  -- The case that used to pass the turn to an opponent with nothing left to
-  -- play, making Apple show them a "your turn" banner for a finished match.
-  local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-  q.players["me"].didPlay = true
-  q.players["me"].commentDecided = true
-  q.players["opp"].didPlay, q.players["opp"].commentDecided = true, false
-  local a = computeNextOwedAction(q, "me", true, os.time())
-  check("result via save", a and a.kind == "result" and a.via == "save")
-end)
-
 test("computeNextOwedAction: no score/comment action ever passes the turn", function()
   for _, iHold in ipairs({ true, false }) do
-    for _, oppPlayed in ipairs({ true, false }) do
+    for _, scoreSent in ipairs({ true, false }) do
       local q = freshQMatch("m1", "gameCenter", "me", "opp", "Opp", 4, 3)
-      q.players["opp"].didPlay = oppPlayed
       q.players["me"].didPlay = true
+      q.players["me"].scoreSent = scoreSent
       q.players["me"].commentDecided = true
       local a = computeNextOwedAction(q, "me", iHold, os.time())
-      check("result not via turn (hold=" .. tostring(iHold) .. ", oppPlayed=" .. tostring(oppPlayed) .. ")",
-        a and a.kind == "result" and a.via ~= "turn")
+      check("not via turn (hold=" .. tostring(iHold) .. ", scoreSent=" .. tostring(scoreSent) .. ")",
+        a and (a.kind == "score" or a.kind == "comment") and a.via ~= "turn")
     end
   end
 end)
@@ -1712,9 +1752,9 @@ test("quit, close end screen (blank comment via exchange), reload stale server d
   currentQMatch = freshQMatch("m1", "gameCenter", "local-player-id", "opp", "Opp", 4, 3)
   score, foundWords = 7, {"CAT"}
   endGameRound()
-  check("nothing went out before the comment was decided", #tbm.exchangeSentCalls == 0)
+  check("score went out at round end", #tbm.exchangeSentCalls == 1)
   decideComment("")  -- the comment prompt's "no"
-  check("score and blank comment went out as ONE exchange", #tbm.exchangeSentCalls == 1)
+  check("blank comment went out second", #tbm.exchangeSentCalls == 2)
   check("snapshot survives an exchange-sent comment", finishedAwaitingDecisionByMatchId["m1"] ~= nil)
   state = STATE_MENU
 
@@ -2086,7 +2126,8 @@ test("ResultStore: encode drops device-local flags, decode round-trips the rest"
     words = { { word = "CAT", points = 1 } }, scoreSent = true, commentSent = true, commentWindowStartedAt = 5 })
   local back = ResultStore.decodeSlot(raw)
   check("score kept", back.score == 7 and back.comment == "hi" and back.words[1].word == "CAT")
-  check("local flags dropped", back.scoreSent == nil and back.commentSent == nil and back.commentWindowStartedAt == nil)
+  check("local flags dropped", back.scoreSent == nil and back.commentSent == nil)
+  check("comment window start kept (the opponent stops waiting 24 h after it)", back.commentWindowStartedAt == 5)
   check("garbage decodes to nil", ResultStore.decodeSlot("not json") == nil and ResultStore.decodeSlot(nil) == nil)
 end)
 
@@ -2126,15 +2167,95 @@ test("ResultStore.handleEvent: a fetched record is cached once and reported to t
 end)
 
 test("ResultStore.handleEvent: saved confirms a put, error releases it and notes sign-in", function()
-  ResultStore.putBusy, ResultStore.putDone, ResultStore.needsSignIn = {}, {}, false
   local key = ResultStore.recordName("ms", "me")
-  ResultStore.putBusy[key] = "raw"
-  ResultStore.handleEvent({ t = "saved", match = "ms", player = "me" })
-  check("done, no longer busy", ResultStore.putDone[key] == "raw" and ResultStore.putBusy[key] == nil)
-  ResultStore.putBusy[key] = "raw2"
+  local raw = ResultStore.encodeSlot({ didPlay = true, score = 3 })
+  ResultStore.putBusy[key] = { raw = raw }
+  ResultStore.handleEvent({ t = "saved", match = "ms", player = "me", payload = raw })
+  check("done, no longer busy", ResultStore.putBusy[key] == nil and ResultStore.isPublished("ms", "me", { didPlay = true, score = 3 }))
+  ResultStore.putBusy[key] = { raw = "raw2" }
   ResultStore.handleEvent({ t = "error", op = "send", match = "ms", player = "me", text = "no account", signIn = true })
   check("busy released so it retries", ResultStore.putBusy[key] == nil and ResultStore.needsSignIn == true)
-  ResultStore.putDone, ResultStore.needsSignIn = {}, false
+end)
+
+test("ResultStore.put: rewrites my record as it moves forward, never backward", function()
+  local sent = {}
+  objc.QZCloud = { resultSend_player_payload_ = function(self, m, p, raw) sent[#sent + 1] = raw end }
+  local scoreOnly = { didPlay = true, score = 4, commentDecided = false }
+  local decided = { didPlay = true, score = 4, commentDecided = true, comment = "gg" }
+  ResultStore.put("mf", "me", scoreOnly)
+  ResultStore.handleEvent({ t = "saved", match = "mf", player = "me", payload = sent[1] })
+  ResultStore.put("mf", "me", scoreOnly)
+  check("the same slot is not saved twice", #sent == 1)
+  ResultStore.put("mf", "me", decided)
+  check("the decided comment rewrites it", #sent == 2)
+  ResultStore.handleEvent({ t = "saved", match = "mf", player = "me", payload = sent[2] })
+  ResultStore.put("mf", "me", scoreOnly)
+  check("a stale undecided slot never overwrites the decided one", #sent == 2)
+  objc.QZCloud = nil
+end)
+
+test("ResultStore: copies survive a relaunch; my own are deleted 30 days after their last save", function()
+  local deleted = {}
+  objc.QZCloud = {
+    resultSend_player_payload_ = function() end,
+    resultDelete_player_ = function(self, m, p) deleted[#deleted + 1] = m .. "/" .. p end,
+  }
+  local now = os.time()
+  ResultStore.handleEvent({ t = "saved", match = "old", player = "me",
+    payload = ResultStore.encodeSlot({ didPlay = true, commentDecided = true }) })
+  ResultStore.handleEvent({ t = "saved", match = "new", player = "me",
+    payload = ResultStore.encodeSlot({ didPlay = true, commentDecided = true }) })
+  ResultStore.handleEvent({ t = "result", match = "new", player = "opp",
+    payload = ResultStore.encodeSlot({ didPlay = true, commentDecided = true, comment = "late" }) })
+  ResultStore.cache[ResultStore.recordName("old", "me")].at = now - ResultStore.KEEP_SECONDS - 1
+  ResultStore.persist()
+
+  -- relaunch: only saveLocalData survives
+  local stored = readLocalData(ResultStore.STORE_KEY)
+  ResultStore.resetForTests()
+  saveLocalData(ResultStore.STORE_KEY, stored)
+  check("opponent's late comment remembered", (ResultStore.slotFor("new", "opp") or {}).comment == "late")
+  check("my record remembered", ResultStore.slotFor("new", "me") ~= nil)
+
+  ResultStore.cleanup(now)
+  check("only the 30-day-old record of mine is deleted", #deleted == 1 and deleted[1] == "old/me")
+  ResultStore.handleEvent({ t = "deleted", match = "old", player = "me" })
+  check("gone locally too", ResultStore.slotFor("old", "me") == nil)
+  ResultStore.put("old", "me", { didPlay = true, commentDecided = true, comment = "again" })
+  check("a deleted record is never published again", ResultStore.putBusy[ResultStore.recordName("old", "me")] == nil)
+  ResultStore.cleanup(now)
+  check("not deleted twice", #deleted == 1)
+  objc.QZCloud = nil
+end)
+
+test("ResultStore.awaitingResult: wait for the score, then the comment for 24 hours", function()
+  local now = os.time()
+  check("waits before they've played", ResultStore.awaitingResult({ didPlay = false }, now))
+  check("waits for a fresh undecided comment", ResultStore.awaitingResult(
+    { didPlay = true, commentWindowStartedAt = now - 60 }, now))
+  check("stops after the 24 h window", not ResultStore.awaitingResult(
+    { didPlay = true, commentWindowStartedAt = now - COMMENT_WINDOW_SECONDS - 1 }, now))
+  check("stops once decided", not ResultStore.awaitingResult({ didPlay = true, commentDecided = true }, now))
+  check("no timestamp: falls back to the match's last update",
+    not ResultStore.awaitingResult({ didPlay = true }, now, now - COMMENT_WINDOW_SECONDS - 1))
+end)
+
+test("makeQMatchFromGK: my own comment decided after the match ended comes back from my CloudKit copy", function()
+  local gkMatch = {
+    matchID = "mown",
+    participants = { { player = { isLocalPlayer = false, gamePlayerID = "opp", alias = "Opp" } } },
+  }
+  -- the finalized matchData has my score but not my later comment
+  local dt = { boardSize = 4, minWordLen = 3, players = {
+    ["local-player-id"] = { didPlay = true, score = 6, words = {} },
+    ["opp"] = { didPlay = true, score = 2, words = {} },
+  } }
+  ResultStore.handleEvent({ t = "saved", match = "mown", player = "local-player-id",
+    payload = ResultStore.encodeSlot({ didPlay = true, score = 6, words = {}, commentDecided = true, comment = "won!" }) })
+  local q = makeQMatchFromGK(gkMatch, dt)
+  local me = q.players["local-player-id"]
+  check("my late comment shown", me.comment == "won!" and me.commentDecided == true)
+  check("and nothing re-owed for it", me.scoreSent == true and me.commentSent == true)
 end)
 
 test("makeQMatchFromGK: a cached CloudKit record supplies the opponent's finished round", function()
@@ -2154,17 +2275,16 @@ test("makeQMatchFromGK: a cached CloudKit record supplies the opponent's finishe
   ResultStore.cache = {}
 end)
 
-test("publishMyResult: only once my round is over and my comment decided", function()
+test("publishMyResult: as soon as my round is over, comment decided or not", function()
   local puts = {}
   local realPut = ResultStore.put
   ResultStore.put = function(m, p, s) puts[#puts + 1] = m .. "/" .. p end
   local q = freshQMatch("mp", "gameCenter", "local-player-id", "opp", "Opp", 4, 3, 1)
+  publishMyResult(q)
+  check("nothing before I've played", #puts == 0)
   q.players["local-player-id"].didPlay = true
   publishMyResult(q)
-  check("not while the comment is undecided", #puts == 0)
-  q.players["local-player-id"].commentDecided = true
-  publishMyResult(q)
-  check("published once decided", #puts == 1 and puts[1] == "mp/local-player-id")
+  check("published with the comment undecided", #puts == 1 and puts[1] == "mp/local-player-id")
   ResultStore.put = realPut
 end)
 

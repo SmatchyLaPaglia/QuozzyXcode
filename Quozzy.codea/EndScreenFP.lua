@@ -1036,8 +1036,9 @@ function commentPromptActive()
   if not (useTurnBased and state == STATE_END and currentQMatch and currentQMatch.players) then
     return false
   end
-  -- A reconstructed historical view never carries commentDecided (RecordsUI.lua).
-  if currentQMatch.recordOutcomeApplied == true then return false end
+  -- A reconstructed historical view never carries commentDecided (RecordsUI.lua). A live match
+  -- the turn holder already ended still asks: the comment goes to CloudKit (ResultStore.lua).
+  if currentQMatch.source == "history" then return false end
   local me = currentQMatch.players[localPID()]
   return (me ~= nil and me.didPlay == true and me.commentDecided ~= true)
 end

@@ -221,15 +221,21 @@ COMMENT_WINDOW_SECONDS = COMMENT_WINDOW_SECONDS or 24 * 60 * 60
 -- No tbm/objc access here -- the caller supplies iHoldTurn (from tbm.isMyTurn) and
 -- picks the actual send mechanism. Returns one of:
 --   { kind = "handshake" }                        -- board has never gone out.
---   { kind = "result",  via = "save"|"exchange" }  -- my round (score + comment, together)
---                                                      hasn't gone out yet; only owed once
---                                                      my comment is decided.
+--   { kind = "score",   via = "save"|"exchange" }  -- my round is over and its score hasn't
+--                                                      gone out yet (sent at once, never
+--                                                      waiting on the comment).
+--   { kind = "comment", via = "save"|"exchange" }  -- my comment is decided (blank counts)
+--                                                      and hasn't gone out yet.
+-- "exchange" means "not holding the turn": attemptPendingLegSend sends those to CloudKit
+-- (ResultStore.lua), with a real GameKit exchange only where CloudKit is unavailable.
 -- The handshake is the only send that passes the turn: passing it makes Apple
 -- show the recipient a "your turn" banner, and banners are reserved for a newly
 -- received, unplayed match. Score/comment never pass it -- the turn holder
 -- writes them into the match in place ("save"), everyone else sends an exchange.
---   { kind = "finalize" }                          -- both sides fully resolved and
---                                                      I hold the turn -- close it.
+--   { kind = "finalize" }                          -- both players have played and I
+--                                                      hold the turn -- close it. Comments
+--                                                      don't hold the match open: they go
+--                                                      through CloudKit, before or after.
 --   nil                                             -- nothing owed right now.
 -- Unlike computeNextOwedAction, "finalize" is only ever returned when iHoldTurn is
 -- true (GameKit only lets the turn holder end a match) -- if both sides are
@@ -245,32 +251,28 @@ function computeNextOwedAction(q, myId, iHoldTurn, now)
     return { kind = "handshake" }
   end
 
-  -- Checked before the individual score/comment checks below: if both sides
-  -- are already fully resolved locally and I hold the turn, finalize right
-  -- now rather than sending one more intermediate leg first -- the finalize
-  -- call carries the same full q.players payload, so an already-decided
-  -- comment of mine that technically hasn't been "sent" yet (commentSent
-  -- still false) is included in it regardless. Without this check first, a
-  -- player who becomes the second side to fully resolve would send a
-  -- redundant "comment" leg before ever reaching finalize.
-  if iHoldTurn and me.didPlay and me.commentDecided then
+  -- Checked first: once both players have played and I hold the turn, end the
+  -- match right away -- the finalize payload carries my whole slot anyway, and
+  -- any comment still to come travels through CloudKit, which takes it after
+  -- GameKit has ended the match.
+  if iHoldTurn and me.didPlay then
     local opp = nil
     for pid, pdata in pairs(q.players) do
       if pid ~= myId then opp = pdata end
     end
-    if opp and opp.didPlay and opp.commentDecided then
+    if opp and opp.didPlay then
       return { kind = "finalize" }
     end
   end
 
-  -- My round's result goes out as ONE send, once my comment is decided (a blank
-  -- decision counts): score and comment together. Two sends meant two exchanges for
-  -- the non-holder, and every exchange banners the other player. Until the comment
-  -- is decided nothing is owed -- the comment prompt (EndScreenFP.lua) is what
-  -- forces that decision straight after the round. `not me.commentSent` also
-  -- re-sends the odd match an older build left with the score out and the comment not.
-  if me.didPlay and me.commentDecided and not (me.scoreSent and me.commentSent) then
-    return { kind = "result", via = iHoldTurn and "save" or "exchange" }
+  local via = iHoldTurn and "save" or "exchange"
+  -- My score goes out the moment my round ends; the comment prompt doesn't hold it back.
+  if me.didPlay and not me.scoreSent then
+    return { kind = "score", via = via }
+  end
+  -- Then my comment, once decided (blank counts), as a second send.
+  if me.didPlay and me.commentDecided and not me.commentSent then
+    return { kind = "comment", via = via }
   end
 
   return nil
@@ -601,7 +603,8 @@ function makeQMatchFromGK(gkMatch, dataTable)
   end
 
   -- Third source, the reliable one: the opponent's own CloudKit result record, cached by
-  -- ResultStore (fetched on every refresh; see ResultStore.lua).
+  -- ResultStore (fetched on every refresh; see ResultStore.lua). It's also the only source
+  -- of a comment made after GameKit ended the match.
   if opponentId and ResultStore then
     local ck = ResultStore.slotFor(matchId, opponentId)
     if ck and ResultStore.isNewer(q.players[opponentId], ck) then
@@ -609,11 +612,25 @@ function makeQMatchFromGK(gkMatch, dataTable)
     end
   end
 
+  -- Same for my own side: my last confirmed CloudKit save (e.g. a comment decided after the
+  -- turn holder ended the match, which matchData will never hold). It's out, so nothing is owed.
+  local ckMe = ResultStore and ResultStore.slotFor(matchId, localId) or nil
+  if ckMe and ResultStore.isNewer(q.players[localId], ckMe) then
+    local copy = {}
+    for k, v in pairs(ckMe) do copy[k] = v end
+    copy.scoreSent = true
+    copy.commentSent = copy.commentDecided == true
+    q.players[localId] = copy
+  end
+
   local finished = finishedAwaitingDecisionByMatchId[matchId]
   if finished and finished.players and finished.players[localId] then
-    if serverMe and serverMe.didPlay == true and serverMe.commentDecided == true then
+    local fin = finished.players[localId]
+    if (serverMe and serverMe.didPlay == true and serverMe.commentDecided == true)
+       or (ckMe and ckMe.commentDecided == true and fin.commentDecided == true) then
       -- The server has caught up on everything I know about my own side
-      -- (the opponent merged my exchanges, or a turn-pass carried them), so
+      -- (the opponent merged my exchanges, or a turn-pass carried them, or
+      -- CloudKit holds my decided comment -- the overlay above covers it), so
       -- the snapshot has nothing left to protect -- onLegSendSucceeded
       -- deliberately leaves exchange-sent ones here for exactly this.
       finishedAwaitingDecisionByMatchId[matchId] = nil

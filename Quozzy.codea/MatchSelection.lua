@@ -339,14 +339,17 @@ function refreshVsMatchesList(reason)
                   local snap = snapshotFromQMatch(q, oppId, q.opponentName)
                   if snap then recordMatchSnapshot(snap) end
                 end
+                -- CloudKit result mirror: publish mine while the match is open; fetch theirs until
+                -- their comment is in or its 24 h window has passed -- also after GameKit ended the
+                -- match and after it was viewed, since a comment can now arrive after both.
+                if not ended and publishMyResult then publishMyResult(q) end
+                -- (An ended match they never played, e.g. a quit one, has nothing coming.)
+                if oppId and fetchOpponentResult and ResultStore
+                   and not (ended and not (oppData and oppData.didPlay == true))
+                   and ResultStore.awaitingResult(oppData, os.time(), q.lastUpdated) then
+                  fetchOpponentResult(q.id, oppId)
+                end
                 if not (finished and viewed) then
-                  -- CloudKit result mirror: publish mine, fetch theirs if still missing.
-                  if not ended then
-                    if publishMyResult then publishMyResult(q) end
-                    if oppId and not (oppData and oppData.didPlay == true and oppData.commentDecided == true) then
-                      fetchOpponentResult(q.id, oppId)
-                    end
-                  end
                   local entry = {
                     id = q.id, gkMatch = m, dataTable = dataTable, q = q,
                     oppId = oppId, oppName = q.opponentName or "Opponent",
